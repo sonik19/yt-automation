@@ -2,6 +2,19 @@
 
 Tools behind a faceless YouTube channel of narrated business stories: a nightly pipeline that picks a topic, writes and fact-checks the script with headless Claude Code, voices it with ElevenLabs, renders the video and Shorts with ffmpeg, uploads them through the YouTube Data API and schedules them.
 
+## Built on
+
+The writing, packaging and audit steps are based on [youtube-agent-skill](https://github.com/Jakeschincariol/youtube-agent-skill) (MIT), a set of Claude skills for running a YouTube channel. The headless Claude runs use them at each step:
+
+- `yt-viral`: the scout ranks what's working in the niche before picking a topic.
+- `yt-script`: hooks written off its formulas and scored with `hookscore.py`, then the full script.
+- `yt-shorts`: the Shorts cut from each long video.
+- `yt-package`: titles and thumbnail text linted together with `title.py`.
+- `yt-seo` and `yt-chapters`: descriptions, tags and chapters.
+- `yt-audit`: the monthly channel audit, whose guidance feeds back into the scout and writer.
+
+The skills aren't included here; install them into `~/.claude/skills/`, and keep the voice profile in `~/.claude/youtube/voice.md`.
+
 ## Layout
 
 - `tools/pipeline.py`: the daily pipeline (scout → write → verify → voice → visuals → render → shorts → package → qc → upload → schedule). State per video in `scripts/NAME/pipeline.json`.
