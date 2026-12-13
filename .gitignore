@@ -1,0 +1,19 @@
+# Allowlist: only the code goes to GitHub. Media, builds, research, keys and tokens stay local.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/tools/
+!/launchd/
+!/pipeline-config.json
+!/scripts/
+/scripts/*/*
+!/scripts/*/build_visuals.py
+
+# never, even inside allowed folders
+.env
+.youtube-token.json
+client_secret*.json
+__pycache__/
+.DS_Store
+*.log
