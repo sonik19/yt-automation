@@ -14,9 +14,16 @@ Usage:
   python3 tools/pipeline.py approve NAME [--now | --at 2026-12-12T17:00]
   python3 tools/pipeline.py unqueue NAME
 
-Safety: a lock file stops two runs overlapping; PIPELINE_PAUSED in the project folder stops runs
-and uploads; the ElevenLabs balance is checked before any voice request; a video that fails
-three runs in a row is parked as "stuck" until you re-queue it.
+  python3 tools/pipeline.py run --resume-only     # the 10:00 catch-up: only finish unfinished videos
+  python3 tools/pipeline.py retry NAME [--stage S]  # forget step S (and later ones) and run again now
+
+Failure handling: every step records its own status and attempts in pipeline.json ("stages").
+A failure is one of three kinds. A short glitch (network, HTTP 5xx/429) is retried inside the run
+after 1, 5 and 15 minutes. Out of budget (Claude usage limit, ElevenLabs reserve, YouTube quota)
+waits for the next run and counts nothing. A real error counts against that one step; after three,
+only that step is "stuck" and the notification says how to retry it. QC failures go back to the
+step that can fix them, with a small targeted Claude repair where needed, never a full rewrite.
+A lock file stops two runs overlapping; PIPELINE_PAUSED in the project folder stops runs and uploads.
 Logs: logs/pipeline-YYYY-MM-DD.log. Per-video state: scripts/NAME/pipeline.json.
 """
 import fcntl
@@ -24,6 +31,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -58,6 +66,14 @@ DEFAULT_CONFIG = {
     "auto_approve": True,       # schedule into the next slot without asking, after the independent fact-check passes
     "verify": {"max_budget_usd": 15, "max_revisions": 2},
     "scout": {"max_budget_usd": 15},
+    "repair": {"max_budget_usd": 3, "max_runs": 2},     # small targeted fixes (thumbnail, upload.json, a photo)
+    "retry": {
+        "waits_seconds": [60, 300, 900],   # short glitches: retried inside the run after these waits
+        "max_stage_attempts": 3,           # real errors of one step before it's stuck
+        "max_glitch_runs": 6,              # runs that ended on a glitch before the step is stuck anyway
+        "max_writer_runs": 2,              # full writer runs per video (the second continues the first)
+        "max_scout_runs": 2,
+    },
 }
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
@@ -66,7 +82,7 @@ def config():
     if not CONFIG.exists():
         CONFIG.write_text(json.dumps(DEFAULT_CONFIG, indent=2) + "\n")
     cfg = {**DEFAULT_CONFIG, **json.loads(CONFIG.read_text())}
-    for k in ("writer", "verify", "scout"):
+    for k in ("writer", "verify", "scout", "repair", "retry"):
         cfg[k] = {**DEFAULT_CONFIG[k], **cfg.get(k, {})}
     return cfg
 
@@ -126,17 +142,46 @@ def notify(title, message):
 
 # ---------------------------------------------------------------- stages
 
-def run_tool(log, args):
+class StageError(Exception):
+    """A step failed. kind: "error" (counts against the step), "transient" (a glitch: retried in the
+    run, counts nothing) or "budget" (out of usage/credits/quota: waits for the next run).
+    rewind: the step to go back to (QC routing), tried once per run."""
+    def __init__(self, msg, kind="error", rewind=None):
+        super().__init__(msg)
+        self.kind = kind
+        self.rewind = rewind
+
+
+TRANSIENT_RE = re.compile(
+    r"HTTP\s*(Error\s*)?(408|429|500|502|503|504|529)\b|URLError|timed out|Connection (reset|refused|aborted)"
+    r"|Temporary failure in name resolution|nodename nor servname|RemoteDisconnected|IncompleteRead"
+    r"|Network is unreachable|SSLError|SSL: |overloaded|backendError|internalError|api_error", re.I)
+BUDGET_RE = re.compile(
+    r"quotaExceeded|quota_exceeded|dailyLimitExceeded|usage limit|limit reached|hit your limit"
+    r"|out of (extra )?usage|ElevenLabs balance too low|insufficient[_ ]credits|credits? (are )?exhausted", re.I)
+
+
+def classify(text):
+    if BUDGET_RE.search(text):
+        return "budget"
+    if TRANSIENT_RE.search(text):
+        return "transient"
+    return "error"
+
+
+def run_tool(log, args, quiet_fail=False):
     cmd = [sys.executable, "-u", *map(str, args)]
-    log("  $ " + " ".join(Path(a).name if i == 1 else str(a) for i, a in enumerate(cmd[1:], 1)))
+    log("  $ " + " ".join([Path(args[0]).name, *map(str, args[1:])]))
+    start = log.path.stat().st_size if log.path.exists() else 0
     with log.path.open("a") as f:
         proc = subprocess.run(cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT)
     if proc.returncode != 0:
-        raise StageError(f"{Path(args[0]).name} exited with {proc.returncode} (see {log.path.relative_to(ROOT)})")
-
-
-class StageError(Exception):
-    pass
+        with log.path.open("rb") as f:
+            f.seek(start)
+            out = f.read().decode(errors="replace")[-6000:]
+        last = next((ln for ln in reversed(out.strip().splitlines()) if ln.strip()), "")
+        raise StageError(f"{Path(args[0]).name} exited with {proc.returncode}: {last.strip()[:200]}",
+                         kind=classify(out))
 
 
 def voice_chars_needed(name):
@@ -187,12 +232,17 @@ class Hold(Exception):
     """The video can't go out without a human (the fact-check kept failing). Parked as "held"."""
 
 
-def run_agent(name, brief, log, label, budget, done, record):
+def run_agent(name, brief, log, label, budget, done, record=True, extra="", fields=None):
     """Run headless Claude with tools/writer/<brief> for video NAME. Returns its final text.
-    Raises StageError unless the final text contains `done`."""
+    Raises StageError unless the final text contains `done`; a usage limit is kind "budget", an API
+    hiccup kind "transient"."""
     w = config()["writer"]
     d = ROOT / "scripts" / name
     prompt = (TOOLS / "writer" / brief).read_text().replace("{NAME}", name)
+    for k, v in (fields or {}).items():
+        prompt = prompt.replace("{" + k + "}", v)
+    if extra:
+        prompt += "\n\n## Note from the pipeline\n\n" + extra + "\n"
     cmd = [claude_bin(), "-p", prompt, "--output-format", "json", "--permission-mode", "acceptEdits",
            "--max-budget-usd", str(budget),
            "--allowedTools", *WRITER_ALLOWED, "--disallowedTools", *WRITER_DENIED,
@@ -213,7 +263,9 @@ def run_agent(name, brief, log, label, budget, done, record):
     try:
         out = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        raise StageError(f"{label} returned no JSON (exit {proc.returncode}): {(proc.stderr or proc.stdout)[-300:]}")
+        text = (proc.stderr or "") + (proc.stdout or "")
+        raise StageError(f"{label} returned no JSON (exit {proc.returncode}): {text.strip()[-300:]}",
+                         kind=classify(text))
     if d.is_dir():
         runs = json.loads((d / "agent-runs.json").read_text()) if (d / "agent-runs.json").exists() else []
         runs.append({k: out.get(k) for k in ("subtype", "is_error", "num_turns", "total_cost_usd", "duration_ms",
@@ -224,8 +276,22 @@ def run_agent(name, brief, log, label, budget, done, record):
     result = out.get("result") or ""
     if out.get("is_error") or done not in result:
         last = result.strip().splitlines()[-1] if result.strip() else str(out.get("subtype"))
-        raise StageError(f"{label} didn't finish: {last[:200]}")
+        kind = classify(result[-3000:] + " " + (proc.stderr or "")[-2000:]) if out.get("is_error") else "error"
+        raise StageError(f"{label} didn't finish: {last[:200]}", kind=kind)
     return result
+
+
+def repair(name, log, kind, task):
+    """A small targeted Claude fix (tools/writer/repair.md), at most `repair.max_runs` per kind per video."""
+    r = config()["repair"]
+    st = load_state(name)
+    runs = st.setdefault("repairs", {})
+    if runs.get(kind, 0) >= r["max_runs"]:
+        raise StageError(f"{kind} repair already tried {runs[kind]} times: {task[:150]}")
+    runs[kind] = runs.get(kind, 0) + 1
+    save_state(name, st)
+    log(f"  repair ({kind}), run {runs[kind]}: {task[:160]}")
+    run_agent(name, "repair.md", log, f"repair-{kind}", r["max_budget_usd"], "REPAIR DONE", fields={"TASK": task})
 
 
 def stage_write(name, log):
@@ -239,7 +305,28 @@ def stage_write(name, log):
             raise StageError("missing " + ", ".join(missing) + " and the writer is off (pipeline-config.json)")
         if not any((d / f).exists() for f in ("outline.md", "topic.md", "script.md")):
             raise StageError("no outline.md or topic.md to write from")
-        run_agent(name, "brief.md", log, "writer", w["max_budget_usd"], "WRITER DONE", True)
+        st = load_state(name)
+        runs = st.get("writer_runs", 0)
+        limit = config()["retry"]["max_writer_runs"]
+        if runs >= limit:
+            raise StageError(f"the writer already ran {runs} times without finishing; still missing: "
+                             + ", ".join(missing or ["build_visuals.py"]))
+        extra = ""
+        if runs or any((d / f).exists() for f in WRITER_FILES):
+            have = [f for f in WRITER_FILES + ["build_visuals.py"] if (d / f).exists()]
+            extra = ("An earlier writer run stopped partway. These files exist already: " + ", ".join(have)
+                     + ". Still missing: " + ", ".join(missing or ["build_visuals.py"]) + ". Read what exists "
+                     "and continue from it; don't redo research or steps that are done.")
+        st["writer_runs"] = runs + 1
+        save_state(name, st)
+        try:
+            run_agent(name, "brief.md", log, "writer", w["max_budget_usd"], "WRITER DONE", extra=extra)
+        except StageError as e:
+            if e.kind in ("budget", "transient"):  # not the writer's fault: don't use up a run
+                st = load_state(name)
+                st["writer_runs"] = runs
+                save_state(name, st)
+            raise
         missing = [f for f in WRITER_FILES if not (d / f).exists()]
         if missing:
             raise StageError("writer said done, but these are missing: " + ", ".join(missing))
@@ -287,11 +374,21 @@ def stage_verify(name, log):
         return
     v = config()["verify"]
     for round_ in range(v["max_revisions"] + 1):
-        run_agent(name, "verify.md", log, "fact-check", v["max_budget_usd"], "VERIFY", True)
-        try:
-            report = json.loads((d / "verify-report.json").read_text())
-        except (OSError, json.JSONDecodeError) as e:
-            raise StageError(f"fact-check wrote no readable verify-report.json ({e})")
+        report = None
+        for crash in range(2):  # a crashed check isn't a verdict: run it once more without using a round
+            before = (d / "verify-report.json").stat().st_mtime if (d / "verify-report.json").exists() else 0
+            try:
+                run_agent(name, "verify.md", log, "fact-check", v["max_budget_usd"], "VERIFY")
+                if (d / "verify-report.json").stat().st_mtime <= before:
+                    raise StageError("fact-check didn't write a new verify-report.json")
+                report = json.loads((d / "verify-report.json").read_text())
+                break
+            except (StageError, OSError, json.JSONDecodeError) as e:
+                if isinstance(e, StageError) and e.kind != "error":
+                    raise
+                if crash:
+                    raise StageError(f"fact-check crashed twice: {e}")
+                log(f"  fact-check crashed ({e}); running it once more")
         blockers = [i for i in report.get("issues", []) if i.get("severity") == "blocker"]
         log(f"  fact-check: {report.get('verdict')}, {len(blockers)} blocker(s), "
             f"{len(report.get('issues', [])) - len(blockers)} minor")
@@ -306,7 +403,7 @@ def stage_verify(name, log):
         if round_ == v["max_revisions"]:
             break
         log(f"  revise round {round_ + 1}")
-        run_agent(name, "revise.md", log, "revise", config()["writer"]["max_budget_usd"], "REVISE DONE", True)
+        run_agent(name, "revise.md", log, "revise", config()["writer"]["max_budget_usd"], "REVISE DONE")
     raise Hold(f"fact-check still failing after {v['max_revisions']} revisions (see verify-report.md)")
 
 
@@ -322,11 +419,13 @@ def stage_preflight(name, log):
         try:
             left = elevenlabs_left()
         except urllib.error.HTTPError as e:
-            raise StageError(f"could not read the ElevenLabs balance: {explain(e)}")
+            msg = explain(e)
+            raise StageError(f"could not read the ElevenLabs balance: {msg}", kind=classify(msg))
         margin = config()["min_elevenlabs_left"]
         log(f"  voice: {need:,} characters to generate, {left:,} left (keeping {margin:,} in reserve)")
         if left - need < margin:
-            raise StageError(f"ElevenLabs balance too low: {left:,} left, {need:,} needed + {margin:,} reserve")
+            raise StageError(f"ElevenLabs balance too low: {left:,} left, {need:,} needed + {margin:,} reserve",
+                             kind="budget")
     else:
         log("  voice: everything already voiced")
 
@@ -367,15 +466,59 @@ def stage_visuals(name, log):
     save_state(name, st)
 
 
+def file_key(*paths):
+    """Fingerprint of files' contents (missing files count as empty)."""
+    import hashlib
+    h = hashlib.sha1()
+    for p in paths:
+        h.update(str(p).encode() + (p.read_bytes() if p.exists() else b"-"))
+    return h.hexdigest()
+
+
+def stamp_key(*paths):
+    """Fingerprint of files' sizes and times: cheap, for big outputs like mp4s."""
+    import hashlib
+    h = hashlib.sha1()
+    for p in paths:
+        h.update(f"{p}:{p.stat().st_size}:{p.stat().st_mtime_ns}".encode() if p.exists() else f"{p}:-".encode())
+    return h.hexdigest()
+
+
+def already_done(name, stage, key, outputs, log):
+    """True if STAGE finished before with the same inputs and its outputs still exist."""
+    rec = (load_state(name).get("stages") or {}).get(stage) or {}
+    if rec.get("status") == "done" and rec.get("key") == key and all(p.exists() for p in outputs):
+        log(f"  {stage}: done before with the same inputs, skipped")
+        return True
+    return False
+
+
+def shorts_files(name):
+    sj = ROOT / "scripts" / name / "shorts.json"
+    ids = [x["id"] for x in json.loads(sj.read_text()).get("shorts", [])] if sj.exists() else []
+    return [ROOT / "videos" / "shorts" / f"{name}-{i}.mp4" for i in ids]
+
+
 def stage_render(name, log):
+    d = ROOT / "scripts" / name
+    key = file_key(d / "visuals.json", ROOT / "build" / name / "timeline.json")
+    outs = [ROOT / "videos" / f"{name}.mp4", ROOT / "videos" / f"{name}.srt"]
+    if already_done(name, "render", key, outs, log):
+        return {"key": key}
     run_tool(log, [TOOLS / "video" / "render.py", name])
+    return {"key": key}
 
 
 def stage_shorts(name, log):
-    if (ROOT / "scripts" / name / "shorts.json").exists():
-        run_tool(log, [TOOLS / "video" / "shorts.py", name])
-    else:
+    d = ROOT / "scripts" / name
+    if not (d / "shorts.json").exists():
         log("  no shorts.json, skipped")
+        return
+    key = file_key(d / "shorts.json", d / "visuals.json", ROOT / "build" / name / "timeline.json")
+    if already_done(name, "shorts", key, shorts_files(name), log):
+        return {"key": key}
+    run_tool(log, [TOOLS / "video" / "shorts.py", name])
+    return {"key": key}
 
 
 def stage_package(name, log):
@@ -397,8 +540,120 @@ def stage_package(name, log):
     log("  wrote videos/" + f"{name}-description.txt")
 
 
+def stage_thumbnail(name, log):
+    """Render the thumbnail image from its HTML with headless Chrome: seconds, no Claude. Only a missing
+    or unrenderable HTML gets a small targeted repair; the writer never runs again for a thumbnail."""
+    from PIL import Image
+    d = ROOT / "scripts" / name
+    m = json.loads((d / "upload.json").read_text())
+    target = ROOT / (m["main"].get("thumbnail") or f"videos/thumbnails/{name}.jpg")
+    html = ROOT / "videos" / "thumbnails" / f"{name}.html"
+    if not html.exists():
+        if target.exists():
+            log(f"  no {html.name}; keeping the existing {target.name}")
+            return
+        repair(name, log, "thumbnail",
+               f"The thumbnail is missing: neither videos/thumbnails/{name}.html nor {target.relative_to(ROOT)} "
+               f"exists. Write videos/thumbnails/{name}.html following brief.md's thumbnail rules (1280x720, brand "
+               f"fonts and colors, at most three words that match the title in upload.json and are supported by "
+               f"sources.md; photos only PD/CC0/CC BY, never an AI image of a real person). Don't render it.")
+        if not html.exists():
+            raise StageError(f"the thumbnail repair wrote no {html.name}")
+    key = file_key(html)
+    if already_done(name, "thumbnail", key, [target], log):
+        return {"key": key}
+    png = ROOT / "build" / name / "thumbnail.png"
+    png.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(3):
+        r = subprocess.run(["/bin/zsh", str(TOOLS / "screenshot.sh"), str(html), str(png), "1280", "720"],
+                           cwd=ROOT, capture_output=True, text=True)
+        if r.returncode == 0 and png.exists():
+            break
+        log(f"  screenshot failed (try {attempt + 1}): {(r.stderr or r.stdout).strip()[-200:]}")
+        if attempt == 1:  # twice failed: the HTML itself may be broken
+            repair(name, log, "thumbnail",
+                   f"videos/thumbnails/{name}.html doesn't render with tools/screenshot.sh (headless Chrome) at "
+                   f"1280x720: {(r.stderr or r.stdout).strip()[-300:]}. Fix the HTML so it renders, keeping its "
+                   f"words and design.")
+    else:
+        raise StageError(f"couldn't render {html.name} after a repair")
+    img = Image.open(png).convert("RGB")
+    if img.size != (1280, 720):
+        img = img.resize((1280, 720), Image.LANCZOS)
+    for q in (92, 85, 75, 65):
+        img.save(target, "JPEG", quality=q, optimize=True)
+        if target.stat().st_size < 2 * 1024 * 1024:
+            break
+    else:
+        raise StageError(f"{target.name} is still over 2 MB")
+    log(f"  rendered {target.relative_to(ROOT)} ({target.stat().st_size // 1024} KB)")
+    return {"key": key}
+
+
+def qc_key(name):
+    d = ROOT / "scripts" / name
+    m = json.loads((d / "upload.json").read_text()) if (d / "upload.json").exists() else {"main": {}}
+    files = [ROOT / "videos" / f"{name}.mp4", ROOT / "videos" / f"{name}.srt",
+             ROOT / "videos" / f"{name}-credits.txt", ROOT / "videos" / f"{name}-chapters.txt",
+             ROOT / "build" / name / "media" / "credits.json", *shorts_files(name)]
+    if m["main"].get("thumbnail"):
+        files.append(ROOT / m["main"]["thumbnail"])
+    return stamp_key(*files) + file_key(d / "upload.json")
+
+
 def stage_qc(name, log):
-    run_tool(log, [TOOLS / "video" / "qc.py", name])
+    key = qc_key(name)
+    report_path = ROOT / "build" / name / "qc" / "report.json"
+    if already_done(name, "qc", key, [report_path], log):
+        return {"key": key}
+    try:
+        run_tool(log, [TOOLS / "video" / "qc.py", name])
+    except StageError as e:
+        if e.kind != "error" or not report_path.exists():
+            raise
+        fails = [r for r in json.loads(report_path.read_text())["rows"] if r["level"] == "FAIL"]
+        route_qc(name, fails, log)
+        raise StageError("QC failed: " + "; ".join(f"{r['area']}: {r['msg']}" for r in fails)[:300])
+    return {"key": key}
+
+
+def route_qc(name, fails, log):
+    """Send QC failures to the step that can fix them. Raises a StageError with `rewind` set, or
+    returns when nothing automatic can help (the caller then counts a real error)."""
+    def has(area, text=""):
+        return [r for r in fails if r["area"].startswith(area) and text in r["msg"]]
+    desc = lambda rows: "; ".join(f"{r['area']}: {r['msg']}" for r in rows)  # noqa: E731
+    for r in fails:
+        log(f"  QC FAIL {r['area']}: {r['msg']}")
+    if has("video", "missing") or has("video", "older than") or has("chapters", "missing") or \
+            [r for r in fails if r["area"] == "files"]:
+        raise StageError("QC: the render is missing or out of date", rewind="render")
+    if has("licenses", "no build"):
+        raise StageError("QC: photo credits missing", rewind="visuals")
+    if has("licenses"):
+        repair(name, log, "licenses",
+               f"QC found photos whose license isn't allowed: {desc(has('licenses'))}. In "
+               f"scripts/{name}/build_visuals.py (or visuals.json if there's no build_visuals.py), replace each "
+               f"with a PD/CC0/CC BY photo from Wikimedia Commons, a Pixabay clip, or a card.")
+        raise StageError("QC: photo licenses repaired", rewind="visuals")
+    if has("chapters"):
+        repair(name, log, "chapters",
+               f"QC rejected the YouTube chapters: {desc(has('chapters'))}. Fix \"youtube_chapters\" in "
+               f"scripts/{name}/build_visuals.py (or visuals.json): first at 0:00, at least 3, each at least 10 s.")
+        raise StageError("QC: chapters repaired", rewind="visuals")
+    if has("short", "not rendered"):
+        raise StageError("QC: a Short is missing", rewind="shorts")
+    if has("short", "over 3:00"):
+        repair(name, log, "shorts",
+               f"QC: {desc(has('short', 'over 3:00'))}. Shorten that Short in scripts/{name}/shorts.json so its "
+               f"narration and shots run under 2:50; keep its first line and its claims.")
+        raise StageError("QC: Short shortened", rewind="shorts")
+    if has("upload.json"):
+        repair(name, log, "upload-json",
+               f"QC found scripts/{name}/upload.json invalid: {desc(has('upload.json'))}. Fix only those "
+               f"fields, keeping the shape brief.md describes (title at most 100 characters, no < or > in titles or "
+               f"descriptions, description at most 5000 bytes, tags at most 500 characters in all).")
+        raise StageError("QC: upload.json repaired", rewind="qc")
 
 
 def stage_upload(name, log):
@@ -430,22 +685,32 @@ def stage_schedule(name, log):
     approve(name, auto=True, log=log)
 
 
-STAGES = [("write", stage_write), ("verify", stage_verify), ("preflight", stage_preflight), ("voice", stage_voice), ("visuals", stage_visuals),
-          ("render", stage_render), ("shorts", stage_shorts), ("package", stage_package),
-          ("qc", stage_qc), ("upload", stage_upload), ("schedule", stage_schedule)]
+STAGES = [("write", stage_write), ("verify", stage_verify), ("preflight", stage_preflight), ("voice", stage_voice),
+          ("visuals", stage_visuals), ("render", stage_render), ("shorts", stage_shorts), ("package", stage_package),
+          ("thumbnail", stage_thumbnail), ("qc", stage_qc), ("upload", stage_upload), ("schedule", stage_schedule)]
+STAGE_NAMES = [s for s, _ in STAGES]
 
 
 # ---------------------------------------------------------------- commands
 
-def pick(name=None):
+UNFINISHED = ("failed", "waiting", "running")
+
+
+def pick(name=None, resume_only=False):
+    """Unfinished videos first (a failed or interrupted run continues where it stopped), then the queue."""
     if name:
         st = load_state(name)
         if not st:
             sys.exit(f"{name} isn't queued (run `pipeline.py queue {name}` first).")
         return name, st
-    for n, st in all_videos():
-        if st["status"] in ("queued", "failed"):
+    rows = all_videos()
+    for n, st in rows:
+        if st["status"] in UNFINISHED:
             return n, st
+    if not resume_only:
+        for n, st in rows:
+            if st["status"] == "queued":
+                return n, st
     return None, None
 
 
@@ -455,18 +720,42 @@ def next_number():
 
 
 def scout(log):
-    """Queue empty: let headless Claude pick the next topic and write its outline. Returns the new NAME."""
-    tmp = f"{next_number():02d}-scout"
+    """Queue empty: let headless Claude pick the next topic and write its outline. Returns the new NAME.
+    Its folder is registered before it starts, so a scout that stops partway is continued, not restarted."""
+    existing = sorted(p.name for p in (ROOT / "scripts").iterdir() if re.fullmatch(r"\d\d-scout", p.name))
+    tmp = existing[0] if existing else f"{next_number():02d}-scout"
     d = ROOT / "scripts" / tmp
     d.mkdir(exist_ok=True)
-    result = run_agent(tmp, "scout.md", log, "scout", config()["scout"]["max_budget_usd"], "SCOUT DONE", True)
+    st = load_state(tmp) or {"status": "scouting", "started": now_iso(), "scout_runs": 0}
+    runs, limit = st.get("scout_runs", 0), config()["retry"]["max_scout_runs"]
+    if runs >= limit:
+        st.update(status="stuck", stuck_stage="scout", error=f"scout: ran {runs} times without finishing")
+        save_state(tmp, st)
+        raise StageError(f"the scout ran {runs} times without finishing (scripts/{tmp}); "
+                         f"`pipeline.py retry {tmp} --stage scout` to try again")
+    st.update(status="scouting", scout_runs=runs + 1)
+    save_state(tmp, st)
+    extra = ("An earlier scout run stopped partway. Read what it left in this folder and in research/ "
+             "(today's competition and search files) and continue from it.") if runs else ""
+    try:
+        result = run_agent(tmp, "scout.md", log, "scout", config()["scout"]["max_budget_usd"], "SCOUT DONE",
+                           extra=extra)
+    except StageError as e:
+        st = load_state(tmp)
+        if e.kind in ("budget", "transient"):
+            st["scout_runs"] = runs
+        st["error"] = f"scout: {e}"
+        save_state(tmp, st)
+        raise
     m = re.search(r"SCOUT DONE:\s*([a-z0-9-]+)", result)
     slug = m.group(1).strip("-") if m else "next"
     if not (d / "outline.md").exists():
         raise StageError("scout said done but wrote no outline.md")
     name = f"{tmp[:2]}-{slug}"[:60]
     d.rename(ROOT / "scripts" / name)
-    save_state(name, {"status": "queued", "queued": now_iso(), "attempts": 0, "error": None, "scouted": now_iso()})
+    st = load_state(name)
+    st.update(status="queued", queued=now_iso(), error=None, scouted=now_iso())
+    save_state(name, st)
     log(f"  scout picked {name}")
     return name
 
@@ -485,8 +774,78 @@ def schedule_waiting(log):
             log(f"  could not schedule {name}: {e}")
 
 
+def run_stage(name, fn, log):
+    """Run one step; short glitches are retried here after the configured waits."""
+    waits = config()["retry"]["waits_seconds"]
+    for i in range(len(waits) + 1):
+        try:
+            return fn(name, log)
+        except StageError as e:
+            if e.kind != "transient" or i == len(waits):
+                raise
+            log(f"  short glitch: {e}; retrying in {waits[i]} s ({i + 1}/{len(waits)})")
+            time.sleep(waits[i])
+
+
+def forget(name, stages):
+    st = load_state(name)
+    for s_ in stages:
+        (st.get("stages") or {}).pop(s_, None)
+    save_state(name, st)
+
+
+def record_failure(name, stage, e, log):
+    """Count a failure against one step. Returns the exit code."""
+    st = load_state(name)
+    rec = st.setdefault("stages", {}).setdefault(stage, {})
+    r = config()["retry"]
+    if e.kind == "budget":
+        rec.update(status="waiting", error=str(e), at=now_iso())
+        st.update(status="waiting", error=f"{stage}: {e}")
+        save_state(name, st)
+        log(f"WAITING at {stage} (out of budget; nothing counted, continues at the next run): {e}")
+        notify("The Dime Story: waiting", f"{name} paused at {stage}, out of budget: {e}"[:220])
+        return 0
+    if e.kind == "transient":
+        rec["glitches"] = rec.get("glitches", 0) + 1
+        stuck = rec["glitches"] >= r["max_glitch_runs"]
+        count = f"{rec['glitches']} runs ended on a glitch"
+    else:
+        rec["attempts"] = rec.get("attempts", 0) + 1
+        stuck = rec["attempts"] >= r["max_stage_attempts"]
+        count = f"failed {rec['attempts']} times"
+    rec.update(status="stuck" if stuck else "failed", error=str(e), at=now_iso())
+    st.update(status="stuck" if stuck else "failed", error=f"{stage}: {e}", stuck_stage=stage if stuck else None)
+    save_state(name, st)
+    if stuck:
+        log(f"STUCK at {stage} ({count}): {e}")
+        notify("The Dime Story: step stuck",
+               f"{name}: {stage} {count}. {e} Fix it, then: pipeline.py retry {name} --stage {stage}"[:240])
+    else:
+        what = "a network or service glitch" if e.kind == "transient" else "an error"
+        log(f"FAILED at {stage} ({what}, {count}); the next run continues from here: {e}")
+        notify("The Dime Story: run failed", f"{name} stopped at {stage} ({what}); retried at the next run. {e}"[:220])
+    return 1
+
+
+def warn_empty_slot(log):
+    """The catch-up run: if today's long-video slot has nothing scheduled, say so once."""
+    today = datetime.now(tz())
+    if today.date() in taken_days():
+        return
+    for slot in config()["long_slots"]:
+        dname, hm = slot.split()
+        if DAYS[today.weekday()] == dname:
+            h, m = map(int, hm.split(":"))
+            if (h, m) > (today.hour, today.minute):
+                log(f"Nothing is scheduled for today's {hm} slot.")
+                notify("The Dime Story: no video today", f"Nothing is scheduled for today's {hm} slot.")
+            return
+
+
 def cmd_run(args):
     log = Log()
+    resume_only = getattr(args, "resume_only", False)
     if PAUSE.exists():
         log("PIPELINE_PAUSED exists: nothing run.")
         return 0
@@ -496,9 +855,21 @@ def cmd_run(args):
     except BlockingIOError:
         log("Another run holds the lock: nothing run.")
         return 0
+    try:
+        return run_locked(args, log, resume_only)
+    finally:
+        lock.close()
+
+
+def run_locked(args, log, resume_only):
     if config()["auto_approve"] and not args.dry_run:
         schedule_waiting(log)
-    name, st = pick(args.name)
+    name, st = pick(args.name, resume_only)
+    if not name and resume_only:
+        log("Catch-up run: nothing unfinished.")
+        if not args.dry_run:
+            warn_empty_slot(log)
+        return 0
     if not name:
         if not config()["auto_topics"]:
             log("Queue empty: nothing to make today.")
@@ -508,14 +879,20 @@ def cmd_run(args):
             return 0
         log("Queue empty: running the scout")
         try:
-            name = scout(log)
+            name = run_stage(None, lambda _n, lg: scout(lg), log)
         except StageError as e:
+            if e.kind == "budget":
+                log(f"WAITING at scout (out of budget): {e}")
+                notify("The Dime Story: waiting", f"The scout is out of budget; it continues at the next run. {e}"[:220])
+                return 0
             log(f"FAILED at scout: {e}")
-            notify("The Dime Story: scout failed", str(e)[:220])
+            notify("The Dime Story: scout failed", f"{e} It continues at the next run."[:220])
             return 1
         st = load_state(name)
     if args.dry_run:
-        log(f"Would run {name} (status {st['status']}): " + " -> ".join(s for s, _ in STAGES))
+        log(f"Would run {name} (status {st['status']}): " + " -> ".join(STAGE_NAMES))
+        for s_, rec in (st.get("stages") or {}).items():
+            log(f"  {s_}: {rec.get('status')}" + (f" ({rec['error'][:120]})" if rec.get("error") else ""))
         d = ROOT / "scripts" / name
         missing = [f for f in WRITER_FILES if not (d / f).exists()]
         log("  write: " + ("would run the writer for " + ", ".join(missing) if missing else "already written"))
@@ -523,16 +900,18 @@ def cmd_run(args):
                             or st.get("verified_by_hand") else "would run the fact-check"))
         return 0
 
-    log(f"=== {name}: run {st.get('attempts', 0) + 1}")
+    log(f"=== {name}: run" + (f" (continuing after: {st['error'][:150]})" if st.get("error") else ""))
     st.update(status="running", started=now_iso(), error=None)
     save_state(name, st)
-    for stage, fn in STAGES:
+    i, rewound = 0, set()
+    while i < len(STAGES):
+        stage, fn = STAGES[i]
         st = load_state(name)
         st["stage"] = stage
         save_state(name, st)
         log(f"[{stage}]")
         try:
-            fn(name, log)
+            res = run_stage(name, fn, log)
         except Pause as e:
             log(f"PAUSED after {stage}: {e}")
             return 0
@@ -544,21 +923,55 @@ def cmd_run(args):
             notify("The Dime Story: video held", f"{name}: {e}"[:220])
             return 1
         except StageError as e:
-            st = load_state(name)
-            st["attempts"] = st.get("attempts", 0) + 1
-            st["status"] = "stuck" if st["attempts"] >= MAX_ATTEMPTS else "failed"
-            st["error"] = f"{stage}: {e}"
-            save_state(name, st)
-            log(f"FAILED at {stage}: {e}")
-            notify("The Dime Story: run failed", f"{name} stopped at {stage}. {e}"[:220])
-            return 1
+            if e.rewind and e.rewind not in rewound:
+                rewound.add(e.rewind)
+                log(f"  {e}; going back to {e.rewind}")
+                forget(name, STAGE_NAMES[STAGE_NAMES.index(e.rewind):])
+                i = STAGE_NAMES.index(e.rewind)
+                continue
+            return record_failure(name, stage, e, log)
+        st = load_state(name)
+        rec = st.setdefault("stages", {}).setdefault(stage, {})
+        rec.update(status="done", at=now_iso(), error=None, attempts=0, glitches=0, **(res or {}))
+        save_state(name, st)
+        i += 1
     st = load_state(name)
     if st.get("status") not in ("scheduled", "published"):
         st["status"] = "awaiting_approval"
-    st.update(stage=None, attempts=0, finished=now_iso())
+    st.update(stage=None, error=None, stuck_stage=None, finished=now_iso())
     save_state(name, st)
     log(f"=== {name}: done ({st['status']})")
     return 0
+
+
+def cmd_retry(args):
+    """Forget STAGE (and every later step) so they run again, clear stuck, and run the video now."""
+    st = load_state(args.name)
+    if not st:
+        sys.exit(f"{args.name} has no pipeline.json.")
+    stage = args.stage or st.get("stuck_stage") or (st.get("error") or "").split(":")[0] or None
+    if stage == "scout":
+        st.update(status="scouting", scout_runs=0, stuck_stage=None, error=None)
+        save_state(args.name, st)
+        print(f"{args.name}: scout reset; it runs again at the next run when the queue is empty.")
+        return 0
+    if stage not in STAGE_NAMES:
+        sys.exit(f"Which step? One of: {', '.join(STAGE_NAMES)}")
+    forget(args.name, STAGE_NAMES[STAGE_NAMES.index(stage):])
+    st = load_state(args.name)
+    if stage == "write":
+        st["writer_runs"] = 0
+    if stage in ("write", "verify"):
+        st.pop("verified", None)
+    if stage in ("thumbnail", "qc", "visuals", "shorts"):
+        st["repairs"] = {}
+    st.update(status="failed", stuck_stage=None, error=f"{stage}: retry asked by you")
+    save_state(args.name, st)
+    print(f"{args.name}: retrying from {stage}.")
+    if args.later:
+        return 0
+    args.dry_run, args.resume_only = False, False
+    return cmd_run(args)
 
 
 def cmd_queue(args):
@@ -567,7 +980,7 @@ def cmd_queue(args):
         sys.exit(f"scripts/{args.name}/ needs an outline.md, topic.md or script.md first "
                  f"(`pipeline.py new {args.name} \"topic\"` makes a topic.md).")
     st = load_state(args.name) or {}
-    st.update(status="queued", queued=now_iso(), attempts=0, error=None)
+    st.update(status="queued", queued=now_iso(), attempts=0, error=None, stuck_stage=None)
     if args.approved:
         st["script_approved"] = now_iso()
     save_state(args.name, st)
@@ -602,7 +1015,9 @@ def cmd_status(_args):
         print("Nothing queued.")
     for name, st in rows:
         extra = st.get("error") or st.get("publish_at") or ""
-        print(f"{name:40} {st['status']:18} {extra}")
+        if st.get("stuck_stage"):
+            extra = f"[retry: pipeline.py retry {name} --stage {st['stuck_stage']}] " + extra
+        print(f"{name:40} {st['status']:18} {extra[:160]}")
     print(f"\nPaused: {'yes' if PAUSE.exists() else 'no'}.  Next slots: "
           + ", ".join(t.strftime('%a %d %b %H:%M') for t in next_slots(3)))
 
@@ -731,6 +1146,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("run"); p.add_argument("name", nargs="?"); p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--resume-only", action="store_true", help="only finish unfinished videos (the 10:00 catch-up)")
+    p = sub.add_parser("retry"); p.add_argument("name"); p.add_argument("--stage")
+    p.add_argument("--later", action="store_true", help="reset only; the next scheduled run does the work")
     p = sub.add_parser("queue"); p.add_argument("name"); p.add_argument("--approved", action="store_true")
     p = sub.add_parser("new"); p.add_argument("name"); p.add_argument("topic")
     p = sub.add_parser("unqueue"); p.add_argument("name")
@@ -739,7 +1157,7 @@ def main():
     g = p.add_mutually_exclusive_group(); g.add_argument("--now", action="store_true"); g.add_argument("--at")
     args = ap.parse_args()
     fn = {"run": cmd_run, "queue": cmd_queue, "new": cmd_new, "unqueue": cmd_unqueue, "status": cmd_status,
-          "approve": cmd_approve}[args.cmd]
+          "approve": cmd_approve, "retry": cmd_retry}[args.cmd]
     sys.exit(fn(args) or 0)
 
 
