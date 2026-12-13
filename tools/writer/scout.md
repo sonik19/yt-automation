@@ -10,6 +10,8 @@ the research file names, and today's date as {DATE}.
 Read it, `topics-batch-2.md` (the selection rules, what was retired and why), and the two newest
 `research/*-competition-*.md` files as models of a competition check.
 
+If `audits/guidance.md` exists, read it: it holds the latest monthly audit's rules from the channel's own numbers. Follow them where they fit; the rules on sources, fact-checking, photo licenses and AI images of real people always win over them.
+
 ## What makes a Dime Story topic
 
 - A **person at the center** of a business or money story, with an **everyday-brand hook** (something

@@ -16,6 +16,7 @@ Usage:
 
   python3 tools/pipeline.py run --resume-only     # the 10:00 catch-up: only finish unfinished videos
   python3 tools/pipeline.py retry NAME [--stage S]  # forget step S (and later ones) and run again now
+  python3 tools/pipeline.py audit [--force]       # monthly yt-audit -> audits/YYYY-MM-audit.md + guidance.md
 
 Failure handling: every step records its own status and attempts in pipeline.json ("stages").
 A failure is one of three kinds. A short glitch (network, HTTP 5xx/429) is retried inside the run
@@ -66,7 +67,8 @@ DEFAULT_CONFIG = {
     "auto_approve": True,       # schedule into the next slot without asking, after the independent fact-check passes
     "verify": {"max_budget_usd": 15, "max_revisions": 2},
     "scout": {"max_budget_usd": 15},
-    "repair": {"max_budget_usd": 3, "max_runs": 2},     # small targeted fixes (thumbnail, upload.json, a photo)
+    "repair": {"max_budget_usd": 3, "max_runs": 2},
+    "audit": {"max_budget_usd": 10},                    # the monthly yt-audit run     # small targeted fixes (thumbnail, upload.json, a photo)
     "retry": {
         "waits_seconds": [60, 300, 900],   # short glitches: retried inside the run after these waits
         "max_stage_attempts": 3,           # real errors of one step before it's stuck
@@ -82,7 +84,7 @@ def config():
     if not CONFIG.exists():
         CONFIG.write_text(json.dumps(DEFAULT_CONFIG, indent=2) + "\n")
     cfg = {**DEFAULT_CONFIG, **json.loads(CONFIG.read_text())}
-    for k in ("writer", "verify", "scout", "repair", "retry"):
+    for k in ("writer", "verify", "scout", "repair", "retry", "audit"):
         cfg[k] = {**DEFAULT_CONFIG[k], **cfg.get(k, {})}
     return cfg
 
@@ -974,6 +976,38 @@ def cmd_retry(args):
     return cmd_run(args)
 
 
+def cmd_audit(args):
+    """Monthly channel audit: collect the numbers (stats.py, with the token), then a headless Claude runs the
+    yt-audit skill on them and writes audits/YYYY-MM-audit.md and audits/guidance.md for the scout and writer."""
+    log = Log()
+    today = datetime.now(tz()).date()
+    month = today.strftime("%Y-%m")
+    out = ROOT / "audits" / f"{month}-audit.md"
+    if out.exists() and not args.force:
+        log(f"audit: {out.relative_to(ROOT)} exists already (use --force to redo it)")
+        return 0
+    (ROOT / "audits").mkdir(exist_ok=True)
+    stats = ROOT / "analytics" / today.isoformat()
+    log("=== monthly audit")
+    try:
+        run_stage(None, lambda _n, lg: run_tool(lg, [TOOLS / "youtube" / "stats.py", "--out", stats]), log)
+        result = run_stage(None, lambda _n, lg: run_agent(
+            "audit", "audit.md", lg, "audit", config()["audit"]["max_budget_usd"], "AUDIT DONE",
+            fields={"DATE": today.isoformat(), "MONTH": month, "STATS": str(stats.relative_to(ROOT))}), log)
+    except StageError as e:
+        log(f"audit FAILED ({e.kind}): {e}")
+        notify("The Dime Story: audit failed", f"{e} It runs again tomorrow."[:220])
+        return 1
+    if not out.exists():
+        log("audit said done but wrote no report")
+        notify("The Dime Story: audit failed", "The audit wrote no report; it runs again tomorrow.")
+        return 1
+    fix = (re.search(r"AUDIT DONE:\s*(.+)", result) or [None, "see the report"])[1].strip()
+    log(f"audit: {out.relative_to(ROOT)}; fix: {fix}")
+    notify("The Dime Story: monthly audit", f"{fix} ({out.relative_to(ROOT)})"[:220])
+    return 0
+
+
 def cmd_queue(args):
     d = ROOT / "scripts" / args.name
     if not any((d / f).exists() for f in ("outline.md", "topic.md", "script.md")):
@@ -1147,6 +1181,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("run"); p.add_argument("name", nargs="?"); p.add_argument("--dry-run", action="store_true")
     p.add_argument("--resume-only", action="store_true", help="only finish unfinished videos (the 10:00 catch-up)")
+    p = sub.add_parser("audit"); p.add_argument("--force", action="store_true", help="redo this month's audit")
     p = sub.add_parser("retry"); p.add_argument("name"); p.add_argument("--stage")
     p.add_argument("--later", action="store_true", help="reset only; the next scheduled run does the work")
     p = sub.add_parser("queue"); p.add_argument("name"); p.add_argument("--approved", action="store_true")
@@ -1157,7 +1192,7 @@ def main():
     g = p.add_mutually_exclusive_group(); g.add_argument("--now", action="store_true"); g.add_argument("--at")
     args = ap.parse_args()
     fn = {"run": cmd_run, "queue": cmd_queue, "new": cmd_new, "unqueue": cmd_unqueue, "status": cmd_status,
-          "approve": cmd_approve, "retry": cmd_retry}[args.cmd]
+          "approve": cmd_approve, "retry": cmd_retry, "audit": cmd_audit}[args.cmd]
     sys.exit(fn(args) or 0)
 
 

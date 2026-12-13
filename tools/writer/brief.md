@@ -30,6 +30,9 @@ If files from an earlier attempt already exist in `scripts/{NAME}/`, read them a
 where it stopped instead of starting over. (A `draft-*` folder is a stopped attempt: you may mine
 its sources, but don't copy its script; it was written before the research and skills rules below.)
 
+
+If `audits/guidance.md` exists, read it: it holds the latest monthly audit's rules from the channel's own numbers. Follow them where they fit; the rules on sources, fact-checking, photo licenses and AI images of real people always win over them.
+
 ## The creator's YouTube skills: use them
 
 The creator relies on their YouTube skills (in `~/.claude/skills/`); use each one at its step with
