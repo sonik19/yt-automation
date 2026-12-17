@@ -83,7 +83,7 @@ DEFAULT_CONFIG = {
     "qc": {
         # QC failing for this long: let the video through anyway (logged and notified), except for a photo
         # license that isn't allowed or a file that's missing, which no upload can get past
-        "override_after_hours": 24,
+        "override_after_hours": 2,
     },
 }
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]

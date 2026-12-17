@@ -44,5 +44,8 @@
   },
   "scout": {
     "max_budget_usd": 15
+  },
+  "qc": {
+    "override_after_hours": 2
   }
 }
