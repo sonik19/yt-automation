@@ -63,8 +63,19 @@ From here on, work inside that folder (`cd` there; quote the path, it may contai
 
 Check `python3 --version` (3.10+), `ffmpeg -version`, `python3 -c "import PIL"`, Chrome (`tools/screenshot.sh`
 finds Google Chrome or Chromium), and `claude --version`. Install what's missing with their OK:
-macOS `brew install python ffmpeg` and `python3 -m pip install pillow`; Ubuntu: run
-`bash tools/server/setup.sh` later, which installs everything (read `tools/server/README.md`).
+macOS `brew install python ffmpeg` and `python3 -m pip install pillow`; Ubuntu or Debian: everything at
+once with `bash "${CLAUDE_PLUGIN_ROOT}/tools/server/bootstrap.sh"` (it needs their sudo password, so ask
+them to run it themselves in a second terminal or tmux window).
+
+**On a server over SSH** (Linux with no `DISPLAY`; the creator is following
+`${CLAUDE_PLUGIN_ROOT}/docs/vps-setup.md`): there's no browser and no editor window to open for them.
+- Keys: they open a second tmux window (Ctrl-b c) and run `nano <folder>/.env`; tell them the exact path.
+- YouTube sign-in: `upload.py auth` switches to the paste flow by itself (`--no-browser`): they open the
+  link on their own computer, and paste back the address of the page that doesn't load
+  (`http://127.0.0.1:8765/...`). Tell them in advance that the page failing to load is expected.
+- Sample cards and test clips: you can Read them; for them to see or hear one, give the `scp` command
+  to run on their own computer, e.g. `scp "user@server:<path relative to home>" .`.
+- Keep the channel folder under their home folder (required for Chromium on ARM servers).
 
 ## 3. The YouTube skills
 

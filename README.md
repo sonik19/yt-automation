@@ -35,6 +35,18 @@ and the YouTube sign-in, makes your music beds, installs the YouTube writing ski
 cards in your brand, and switches on the nightly runs. You paste keys into `.env` yourself; Claude never
 asks for them in chat.
 
+### On a server
+
+To run it on a VPS from scratch (Ubuntu, the Claude CLI, the plugin, then setup), follow
+**[docs/vps-setup.md](docs/vps-setup.md)**. The short version, as a normal user with sudo:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sonik19/yt-automation/main/tools/server/bootstrap.sh | bash
+```
+
+then `claude` (sign in with your Pro or Max account), install the plugin as above, and run
+`/yt-automation:setup`.
+
 ## Skills
 
 | Skill | What it does |
@@ -57,8 +69,8 @@ asks for them in chat.
 - **[youtube-agent-skill](https://github.com/Jakeschincariol/youtube-agent-skill)** (MIT) in
   `~/.claude/skills/`: the writer uses `yt-script`, `yt-shorts`, `yt-package`, `yt-seo` and
   `yt-chapters` at their steps, the scout `yt-viral`, the audit `yt-audit`. Setup installs it.
-- A Mac or a Linux server that's on at night, with Python 3.10+, ffmpeg, Pillow and Google Chrome or
-  Chromium. `tools/server/` sets up an Ubuntu server in one script.
+- A Mac or a Linux server that's on at night, with Python 3.9+, ffmpeg, Pillow and Google Chrome or
+  Chromium. On Ubuntu one script installs all of it ([docs/vps-setup.md](docs/vps-setup.md)).
 - Optional: the free [ntfy](https://ntfy.sh) app for failure and publish alerts on your phone.
 
 ## How it works

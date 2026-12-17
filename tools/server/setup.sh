@@ -4,7 +4,8 @@
 #
 #   cd ~/yt-videos && bash tools/server/setup.sh
 #
-# It installs the system packages (sudo), Google Chrome for thumbnails and cards, the Claude CLI, and the
+# For moving an existing channel folder from a Mac. (A new channel on a blank server: docs/vps-setup.md.)
+# It runs bootstrap.sh (system packages, browser, Claude CLI, linger), checks the copied files, and installs the
 # four systemd user timers from tools/schedule.py (times from pipeline-config.json "jobs", in its time zone). Safe to run again: each step checks what's already there.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -13,31 +14,8 @@ say() { printf '\n== %s\n' "$*"; }
 [[ "$(id -u)" != 0 ]] || { echo "Run this as your normal user (it uses sudo where needed)." >&2; exit 1; }
 [[ -f tools/pipeline.py ]] || { echo "Run it from the project folder (tools/pipeline.py not found)." >&2; exit 1; }
 
-say "System packages"
-sudo apt-get update -qq
-sudo apt-get install -y -qq python3 python3-pil ffmpeg fonts-dejavu-core rsync curl git ca-certificates gnupg
-
-say "Google Chrome (headless, for thumbnails, cards and logos)"
-if ! command -v google-chrome-stable >/dev/null; then
-  curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | sudo gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg
-  echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
-    | sudo tee /etc/apt/sources.list.d/google-chrome.list >/dev/null
-  sudo apt-get update -qq
-  sudo apt-get install -y -qq google-chrome-stable
-fi
-google-chrome-stable --version
-
-say "ffmpeg"
-ffmpeg -hide_banner -version | head -1
-for f in loudnorm alimiter ebur128 atempo blackdetect silencedetect; do
-  ffmpeg -hide_banner -filters 2>/dev/null | grep -qw "$f" || { echo "ffmpeg lacks the $f filter" >&2; exit 1; }
-done
-
-say "Claude CLI"
-if ! command -v claude >/dev/null && [[ ! -x "$HOME/.local/bin/claude" ]]; then
-  curl -fsSL https://claude.ai/install.sh | bash
-fi
-"$HOME/.local/bin/claude" --version 2>/dev/null || claude --version
+bash tools/server/bootstrap.sh
+export PATH="$HOME/.local/bin:$PATH"
 
 say "Files the pipeline needs (copied from the Mac, not in git)"
 missing=0
@@ -59,6 +37,7 @@ cat <<EOF
 
 Done. Still to do by hand:
   1. Sign the Claude CLI in to your claude.ai account, once:   claude     (then /login, follow the link)
+     If .youtube-token.json wasn't copied:  python3 tools/youtube/upload.py auth --no-browser
   2. Phone alerts: install the ntfy app, subscribe to a hard-to-guess topic name, and add
      NTFY_TOPIC=<that name> to .env. Test:  python3 -c "import sys; sys.path.insert(0,'tools'); import check_setup as c; c.notify('Pipeline', 'server test')"
   3. Make the server the only machine that runs: set "run_on": "$(hostname)" in pipeline-config.json

@@ -88,8 +88,14 @@ def post_form(url, fields):
         sys.exit(f"Google sign-in failed (HTTP {e.code}) {msg}")
 
 
-def cmd_auth(_args):
+def headless():
+    """No browser on this machine (a server over SSH): sign in from another device instead."""
+    return sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def cmd_auth(args):
     cid, secret = client()
+    paste = getattr(args, "no_browser", False) or headless()
     verifier = base64.urlsafe_b64encode(secrets.token_bytes(48)).rstrip(b"=").decode()
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     state = secrets.token_urlsafe(24)
@@ -113,24 +119,37 @@ def cmd_auth(_args):
         def log_message(self, *a):
             pass
 
-    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-    redirect = f"http://127.0.0.1:{server.server_port}"
+    server = None if paste else http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    redirect = "http://127.0.0.1:8765" if paste else f"http://127.0.0.1:{server.server_port}"
     url = AUTH_URL + "?" + urllib.parse.urlencode({
         "client_id": cid, "redirect_uri": redirect, "response_type": "code",
         "scope": " ".join(SCOPES), "access_type": "offline", "prompt": "consent",
         "state": state, "code_challenge": challenge, "code_challenge_method": "S256",
     })
-    print("Opening Google sign-in in your browser. Pick the channel's account "
-          f"({CHANNEL_NAME}) when asked.\nIf no browser opens, paste this address into one:\n")
-    print(url + "\n")
-    webbrowser.open(url)
+    if paste:
+        print("No browser here, so sign in on any other device (your laptop or phone):\n\n"
+              f"1. Open this address there and pick the channel's account ({CHANNEL_NAME}):\n\n{url}\n\n"
+              "2. After you allow access, the browser goes to a page that doesn't load (127.0.0.1:8765).\n"
+              "   That's expected. Copy the whole address from its address bar and paste it here.\n")
+        answer = input("Address: ").strip()
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(answer).query)
+        if q.get("state", [""])[0] != state:
+            sys.exit("That address isn't from this sign-in (state mismatch). Run auth again.")
+        result = {"code": q.get("code", [""])[0], "error": q.get("error", [""])[0]}
+    else:
+        print("Opening Google sign-in in your browser. Pick the channel's account "
+              f"({CHANNEL_NAME}) when asked.\nIf no browser opens, paste this address into one "
+              "(or stop and run `upload.py auth --no-browser`):\n")
+        print(url + "\n")
+        webbrowser.open(url)
     deadline = time.time() + 300
-    while "code" not in result:  # other requests (a favicon, a stray tab) are answered and ignored
+    while server and "code" not in result:  # other requests (a favicon, a stray tab) are answered and ignored
         server.timeout = max(deadline - time.time(), 0.1)
         server.handle_request()
         if "code" not in result and time.time() >= deadline:
             sys.exit("No answer from the browser within 5 minutes.")
-    server.server_close()
+    if server:
+        server.server_close()
     if not result["code"]:
         sys.exit(f"Sign-in not completed ({result.get('error') or 'no code'}).")
 
@@ -726,7 +745,8 @@ def main():
         sys.exit("upload.py can't run inside the writer (YT_PIPELINE_WRITER is set).")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("auth")
+    sub.add_parser("auth").add_argument("--no-browser", action="store_true",
+                                        help="sign in from another device and paste the address back (servers)")
     p = sub.add_parser("init"); p.add_argument("name"); p.add_argument("--title"); p.add_argument("--force", action="store_true")
     for c in ("check", "upload", "status", "schedule", "publish", "replace"):
         p = sub.add_parser(c); p.add_argument("name"); p.add_argument("items", nargs="*")
