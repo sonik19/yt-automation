@@ -12,6 +12,7 @@ Usage: python3 tools/video/render.py 01-accidental-inventions
 """
 import hashlib
 import json
+import math
 import re
 import subprocess
 import sys
@@ -189,17 +190,38 @@ def build_audio(build, timeline, plan, total):
     return loudnorm_two_pass(raw, build / "mix.m4a")
 
 
+def true_peak(path):
+    """True peak (dBTP) of an audio or video file, as QC measures it."""
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128=peak=true",
+                          "-f", "null", "-"], capture_output=True, text=True).stderr
+    m = re.findall(r"Peak:\s*(-?[\d.]+|-inf)\s*dBFS", err[err.rfind("Summary"):])
+    return float(m[-1]) if m and m[-1] != "-inf" else -99.0
+
+
+PEAK_CEILING = -1.2   # QC fails above -1.0 dBTP; keep a little room
+
+
 def loudnorm_two_pass(raw, out):
     """Measure, then apply one linear gain to -14 LUFS, so the music never pumps up in pauses."""
-    target = "I=-14:TP=-1.5:LRA=11"
+    target = "I=-14:TP=-2.0:LRA=11"
     probe = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(raw), "-af", f"loudnorm={target}:print_format=json",
                             "-f", "null", "-"], capture_output=True, text=True).stderr
     m = json.loads(probe[probe.rindex("{"):probe.rindex("}") + 1])
-    second = (f"loudnorm={target}:linear=true:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
-              f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']},"
-              # final safety limiter at about -1.5 dBFS: linear loudnorm can push a few peaks over the target
-              "alimiter=limit=0.84:attack=2:release=50:level=false,aresample=48000")
-    run(["ffmpeg", "-y", "-i", str(raw), "-af", second, "-c:a", "aac", "-b:a", "192k", str(out)])
+    # final safety limiter: linear loudnorm can push a few peaks over the target, and the AAC encode adds up
+    # to about 1 dB of true peak on top of the limiter's sample peak (a video 16 Short came out at -0.9 dBTP
+    # with the limiter at -1.5 dBFS). So start at about -2 dBFS, then measure the encoded file and pull the
+    # limiter down until the true peak is under PEAK_CEILING. Loudness barely moves (a few peaks only).
+    limit = 0.79
+    for _ in range(4):
+        second = (f"loudnorm={target}:linear=true:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
+                  f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']},"
+                  f"alimiter=limit={limit:.3f}:attack=2:release=50:level=false,aresample=48000")
+        run(["ffmpeg", "-y", "-i", str(raw), "-af", second, "-c:a", "aac", "-b:a", "192k", str(out)])
+        peak = true_peak(out)
+        if peak <= PEAK_CEILING:
+            break
+        limit *= 10 ** ((PEAK_CEILING - 0.3 - peak) / 20)
+        print(f"  mix true peak {peak:.1f} dBTP; limiter down to {20 * math.log10(limit):.1f} dBFS and again")
     return out
 
 

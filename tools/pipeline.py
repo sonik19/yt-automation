@@ -29,6 +29,7 @@ Logs: logs/pipeline-YYYY-MM-DD.log. Per-video state: scripts/NAME/pipeline.json.
 """
 import fcntl
 import json
+import os
 import re
 import subprocess
 import sys
@@ -75,6 +76,14 @@ DEFAULT_CONFIG = {
         "max_glitch_runs": 6,              # runs that ended on a glitch before the step is stuck anyway
         "max_writer_runs": 2,              # full writer runs per video (the second continues the first)
         "max_scout_runs": 2,
+        # a video that keeps failing for this long is set `stuck`, so the next run moves on to a new video
+        # instead of retrying it forever (a QC loop that re-rendered each time never counted as stuck)
+        "give_up_after_hours": 48,
+    },
+    "qc": {
+        # QC failing for this long: let the video through anyway (logged and notified), except for a photo
+        # license that isn't allowed or a file that's missing, which no upload can get past
+        "override_after_hours": 24,
     },
 }
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -84,7 +93,7 @@ def config():
     if not CONFIG.exists():
         CONFIG.write_text(json.dumps(DEFAULT_CONFIG, indent=2) + "\n")
     cfg = {**DEFAULT_CONFIG, **json.loads(CONFIG.read_text())}
-    for k in ("writer", "verify", "scout", "repair", "retry", "audit"):
+    for k in ("writer", "verify", "scout", "repair", "retry", "audit", "qc"):
         cfg[k] = {**DEFAULT_CONFIG[k], **cfg.get(k, {})}
     return cfg
 
@@ -452,7 +461,13 @@ def stage_voice(name, log):
 def stage_visuals(name, log):
     bv = ROOT / "scripts" / name / "build_visuals.py"
     if bv.exists():
+        # build_visuals.py rewrites visuals.json every time; when the content is the same, keep the old file
+        # time, or QC sees the mp4 as "older than visuals.json" and sends every run back to render
+        vj = ROOT / "scripts" / name / "visuals.json"
+        before = (vj.read_bytes(), vj.stat()) if vj.exists() else None
         run_tool(log, [bv])  # times cuts to the voice alignment, so it runs after voice
+        if before and vj.exists() and vj.read_bytes() == before[0]:
+            os.utime(vj, ns=(before[1].st_atime_ns, before[1].st_mtime_ns))
     run_tool(log, [TOOLS / "video" / "fetch_media.py", name])
     # graphics.py rewrites every overlay, and render's beat cache keys on the badges' mtimes, so an
     # unneeded graphics run re-renders every beat (~5 min). Only run it when visuals.json changed.
@@ -614,9 +629,50 @@ def stage_qc(name, log):
         if e.kind != "error" or not report_path.exists():
             raise
         fails = [r for r in json.loads(report_path.read_text())["rows"] if r["level"] == "FAIL"]
+        if qc_overdue(name, fails, log):
+            return {"key": key, "overridden": True}
         route_qc(name, fails, log)
         raise StageError("QC failed: " + "; ".join(f"{r['area']}: {r['msg']}" for r in fails)[:300])
+    st = load_state(name)
+    if st.pop("qc_failing_since", None):
+        save_state(name, st)
     return {"key": key}
+
+
+def hours_since(iso):
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(iso.replace("Z", "+00:00"))).total_seconds() / 3600
+
+
+def qc_blocking(r):
+    """QC failures no override lets through: a disallowed photo license, or a file that isn't there."""
+    return r["area"].startswith("licenses") or r["area"] == "files" or \
+        any(w in r["msg"] for w in ("missing", "not rendered", "could not measure"))
+
+
+def qc_overdue(name, fails, log):
+    """True when QC has failed for longer than qc.override_after_hours and every failure is one an upload
+    can live with (loudness, silence, black, chapters, length...): the video goes on, and that's logged."""
+    st = load_state(name)
+    since = st.setdefault("qc_failing_since", now_iso())
+    save_state(name, st)
+    limit = config()["qc"]["override_after_hours"]
+    if limit is None or hours_since(since) < limit:
+        return False
+    blocking = [r for r in fails if qc_blocking(r)]
+    if blocking:
+        log(f"  QC failing for {hours_since(since):.0f} h, but can't be overridden: "
+            + "; ".join(f"{r['area']}: {r['msg']}" for r in blocking))
+        return False
+    what = "; ".join(f"{r['area']}: {r['msg']}" for r in fails)
+    for r in fails:
+        log(f"  QC FAIL {r['area']}: {r['msg']}")
+    log(f"  QC OVERRIDDEN: failing for {hours_since(since):.0f} h (limit {limit} h); going on anyway")
+    st = load_state(name)
+    st.setdefault("qc_overrides", []).append({"at": now_iso(), "fails": what[:500]})
+    st.pop("qc_failing_since", None)
+    save_state(name, st)
+    notify("The Dime Story: QC overridden", f"{name} failed QC for {limit} h and went on anyway: {what}"[:220])
+    return True
 
 
 def route_qc(name, fails, log):
@@ -816,6 +872,11 @@ def record_failure(name, stage, e, log):
         rec["attempts"] = rec.get("attempts", 0) + 1
         stuck = rec["attempts"] >= r["max_stage_attempts"]
         count = f"failed {rec['attempts']} times"
+    # a failure that resets its own count (QC sending the video back to render) would otherwise loop forever
+    since = st.setdefault("failing_since", now_iso())
+    if not stuck and r.get("give_up_after_hours") and hours_since(since) >= r["give_up_after_hours"]:
+        stuck = True
+        count += f", failing for {hours_since(since):.0f} h"
     rec.update(status="stuck" if stuck else "failed", error=str(e), at=now_iso())
     st.update(status="stuck" if stuck else "failed", error=f"{stage}: {e}", stuck_stage=stage if stuck else None)
     save_state(name, st)
@@ -941,6 +1002,7 @@ def run_locked(args, log, resume_only):
     if st.get("status") not in ("scheduled", "published"):
         st["status"] = "awaiting_approval"
     st.update(stage=None, error=None, stuck_stage=None, finished=now_iso())
+    st.pop("failing_since", None)
     save_state(name, st)
     log(f"=== {name}: done ({st['status']})")
     return 0
@@ -967,6 +1029,8 @@ def cmd_retry(args):
         st.pop("verified", None)
     if stage in ("thumbnail", "qc", "visuals", "shorts"):
         st["repairs"] = {}
+    st.pop("failing_since", None)
+    st.pop("qc_failing_since", None)
     st.update(status="failed", stuck_stage=None, error=f"{stage}: retry asked by you")
     save_state(args.name, st)
     print(f"{args.name}: retrying from {stage}.")
