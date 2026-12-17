@@ -87,8 +87,14 @@ turns on "linger" so the nightly jobs run while you're logged out:
 curl -fsSL https://raw.githubusercontent.com/sonik19/yt-automation/main/tools/server/bootstrap.sh | bash
 ```
 
-It asks for your password once (for `sudo`), and ends with the disk space and memory it found. Then
-load the new `PATH` for this session:
+It asks for your password once (for `sudo`). It's safe to run again: it skips what's already installed.
+**Check that it finished**: the last lines show the disk space and memory it found and end with
+"Done. Next (...)". If it stopped earlier with an error, fix that and run it again before going on;
+the nightly jobs need every step. (If a fix was just published and you still get the old error,
+GitHub may be serving a cached copy for a few minutes; add `?$(date +%s)` to the address, in quotes,
+to get a fresh one.)
+
+Then load the new `PATH` for this session:
 
 ```bash
 source ~/.bashrc
@@ -135,10 +141,33 @@ Still inside Claude, type:
 /plugin install yt-automation@yt-automation
 ```
 
-Then restart Claude so it loads the plugin: type `/exit`, then run `claude` again.
+Then **restart Claude** so it loads the plugin: type `/exit`, then run `claude` again. Claude only
+picks up a newly installed plugin when it starts.
 
-(The same from the shell, without opening Claude: `claude plugin marketplace add sonik19/yt-automation`
-and `claude plugin install yt-automation@yt-automation`.)
+Or do the same from the shell, without opening Claude:
+
+```bash
+claude plugin marketplace add sonik19/yt-automation
+```
+
+```bash
+claude plugin install yt-automation@yt-automation
+```
+
+**Check it's installed** (from the shell, after `/exit`):
+
+```bash
+claude plugin list
+```
+
+It should show `yt-automation@yt-automation` with `Status: ✔ enabled`. If it says disabled:
+
+```bash
+claude plugin enable yt-automation@yt-automation
+```
+
+Install it as the same user you run Claude and the pipeline as (the one from step 2), without `sudo`;
+a plugin installed for another user doesn't show up.
 
 ## 7. Set up your channel with Claude
 
@@ -272,6 +301,12 @@ folder (the nightly jobs run that copy, so they keep working while you update).
 
 ## If something goes wrong
 
+- **`Unknown command: /yt-automation:setup`**: the plugin isn't loaded in this Claude session. Type
+  `/exit`, run `claude plugin list` in the shell, and install or enable it as in step 6 (same user,
+  no `sudo`), then start `claude` again. A Claude session started before the install never sees it.
+- **The install script stops with "ffmpeg lacks the … filter" or another error you think was fixed**:
+  run the latest copy, skipping GitHub's cache:
+  `curl -fsSL "https://raw.githubusercontent.com/sonik19/yt-automation/main/tools/server/bootstrap.sh?$(date +%s)" | bash`
 - **`claude: command not found`**: run `source ~/.bashrc`, or log out and back in.
 - **The jobs don't run while you're logged out**: check linger with `loginctl show-user $USER -p Linger`
   (should say `yes`); `sudo loginctl enable-linger $USER` turns it on.
