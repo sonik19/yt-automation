@@ -1,0 +1,13 @@
+{
+  "name": "yt-automation",
+  "description": "The yt-automation plugin: a nightly faceless-YouTube pipeline with guided setup.",
+  "owner": {"name": "sonik19", "url": "https://github.com/sonik19"},
+  "plugins": [
+    {
+      "name": "yt-automation",
+      "source": "./",
+      "description": "A faceless YouTube channel that runs itself, with guided setup.",
+      "category": "productivity"
+    }
+  ]
+}

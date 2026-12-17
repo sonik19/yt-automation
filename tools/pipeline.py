@@ -45,6 +45,7 @@ sys.path.insert(0, str(TOOLS / "video"))
 sys.path.insert(0, str(TOOLS / "youtube"))
 from check_setup import ENV_FILE, ROOT, explain, load_env, request  # noqa: E402
 from check_setup import notify as send_notification  # noqa: E402
+from channel import CHANNEL, NAME as CHANNEL_NAME  # noqa: E402
 
 CONFIG = ROOT / "pipeline-config.json"
 LOCK = ROOT / ".pipeline.lock"
@@ -52,7 +53,7 @@ PAUSE = ROOT / "PIPELINE_PAUSED"
 LOGS = ROOT / "logs"
 MAX_ATTEMPTS = 3
 DEFAULT_CONFIG = {
-    "timezone": "Europe/Zurich",
+    "timezone": "UTC",
     "long_slots": [f"{d} 16:00" for d in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]],
     # Shorts after the long video: day 1 is the long video's day. Extra Shorts get 12:00 on following days.
     "shorts_schedule": [[1, "18:00"], [2, "12:00"], [2, "16:00"], [3, "12:00"]],
@@ -66,6 +67,7 @@ DEFAULT_CONFIG = {
         "timeout_minutes": 240,
     },
     "run_on": None,             # hostname allowed to run/audit/clean up; None = any machine
+    "respect_youtube_schedule": True,  # never schedule onto a day YouTube already has a long video
     "auto_topics": True,        # queue empty: a headless scout picks the next topic and writes its outline
     "auto_approve": True,       # schedule into the next slot without asking, after the independent fact-check passes
     "verify": {"max_budget_usd": 15, "max_revisions": 2},
@@ -222,7 +224,7 @@ WRITER_FILES = ["script.md", "sources.md", "shorts.json", "description.txt", "up
 WRITER_ALLOWED = [
     "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "Skill",
     # python3 covers the pipeline's tools and the YouTube skills' helpers (title.py, hookscore.py,
-    # chapters.py). upload.py and pipeline.py refuse to run under DIME_WRITER=1, which the writer gets.
+    # chapters.py). upload.py and pipeline.py refuse to run under YT_PIPELINE_WRITER=1, which the writer gets.
     "Bash(python3:*)", "Bash(cd:*)", "Bash(tools/screenshot.sh:*)", "Bash(ls:*)", "Bash(ffprobe:*)",
     "Bash(ffmpeg:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(wc:*)", "Bash(mkdir:*)",
 ]
@@ -243,6 +245,29 @@ class Hold(Exception):
     """The video can't go out without a human (the fact-check kept failing). Parked as "held"."""
 
 
+def model_video():
+    """The finished video the writer copies formats from: channel.json "model_video", else the newest
+    video folder with every writer file, else the format example that ships with the engine."""
+    want = CHANNEL.get("model_video")
+    if want and (ROOT / "scripts" / want).is_dir():
+        return want
+    need = ("script.md", "sources.md", "build_visuals.py", "shorts.json", "upload.json")
+    done = [p.name for p in sorted((ROOT / "scripts").glob("[0-9][0-9]-*"))
+            if all((p / f).exists() for f in need)] if (ROOT / "scripts").is_dir() else []
+    return done[-1] if done else None
+
+
+def brief_fields():
+    m = model_video()
+    if m:
+        model = {"MODEL_DIR": f"scripts/{m}", "MODEL_DESC": f"videos/{m}-description.txt",
+                 "MODEL_THUMB": f"videos/thumbnails/{m}.html"}
+    else:
+        ex = "tools/writer/example"
+        model = {"MODEL_DIR": ex, "MODEL_DESC": f"{ex}/description.txt", "MODEL_THUMB": f"{ex}/thumbnail.html"}
+    return {"CHANNEL": CHANNEL_NAME, "CATEGORY": str(CHANNEL.get("youtube_category", 27)), **model}
+
+
 def run_agent(name, brief, log, label, budget, done, record=True, extra="", fields=None):
     """Run headless Claude with tools/writer/<brief> for video NAME. Returns its final text.
     Raises StageError unless the final text contains `done`; a usage limit is kind "budget", an API
@@ -250,7 +275,7 @@ def run_agent(name, brief, log, label, budget, done, record=True, extra="", fiel
     w = config()["writer"]
     d = ROOT / "scripts" / name
     prompt = (TOOLS / "writer" / brief).read_text().replace("{NAME}", name)
-    for k, v in (fields or {}).items():
+    for k, v in {**brief_fields(), **(fields or {})}.items():
         prompt = prompt.replace("{" + k + "}", v)
     if extra:
         prompt += "\n\n## Note from the pipeline\n\n" + extra + "\n"
@@ -261,7 +286,7 @@ def run_agent(name, brief, log, label, budget, done, record=True, extra="", fiel
     if w.get("model"):
         cmd += ["--model", w["model"]]
     import os
-    env = dict(os.environ, DIME_WRITER="1")
+    env = dict(os.environ, YT_PIPELINE_WRITER="1", DIME_WRITER="1")
     token = load_env(ENV_FILE).get("CLAUDE_CODE_OAUTH_TOKEN")
     if token:
         env["CLAUDE_CODE_OAUTH_TOKEN"] = token
@@ -348,7 +373,7 @@ def stage_write(name, log):
     if config()["writer"]["require_script_approval"] and not st.get("script_approved"):
         st["status"] = "script_ready"
         save_state(name, st)
-        notify("The Dime Story: script ready", f"{name}: read script.md and writer-report.md, then queue --approved.")
+        notify(f"{CHANNEL_NAME}: script ready", f"{name}: read script.md and writer-report.md, then queue --approved.")
         raise Pause("script written; waiting for your approval (queue NAME --approved)")
 
 
@@ -418,7 +443,23 @@ def stage_verify(name, log):
     raise Hold(f"fact-check still failing after {v['max_revisions']} revisions (see verify-report.md)")
 
 
+def check_disk(log):
+    """Before a video is built (about 2–2.5 GB): run the cleanup if the folder is over cleanup.max_gb or the
+    disk has less than cleanup.min_free_gb free, and wait (no failure counted) if there still isn't room."""
+    import shutil
+    c = {"max_gb": 100, "min_free_gb": 5, **config().get("cleanup", {})}
+    free = shutil.disk_usage(ROOT).free / 1024 ** 3
+    run_tool(log, [TOOLS / "cleanup.py", "--held-lock"])
+    after = shutil.disk_usage(ROOT).free / 1024 ** 3
+    if after < c["min_free_gb"]:
+        raise StageError(f"disk nearly full: {after:.1f} GB free, keeping {c['min_free_gb']} GB (cleanup.min_free_gb); "
+                         f"free some space or lower cleanup.max_gb", kind="budget")
+    if after > free + 0.05:
+        log(f"  disk: {after - free:.1f} GB freed by the cleanup")
+
+
 def stage_preflight(name, log):
+    check_disk(log)
     d = ROOT / "scripts" / name
     missing = [f for f in ("script.md", "upload.json") if not (d / f).exists()]
     if not (d / "visuals.json").exists() and not (d / "build_visuals.py").exists():
@@ -671,7 +712,7 @@ def qc_overdue(name, fails, log):
     st.setdefault("qc_overrides", []).append({"at": now_iso(), "fails": what[:500]})
     st.pop("qc_failing_since", None)
     save_state(name, st)
-    notify("The Dime Story: QC overridden", f"{name} failed QC for {limit} h and went on anyway: {what}"[:220])
+    notify(f"{CHANNEL_NAME}: QC overridden", f"{name} failed QC for {limit} h and went on anyway: {what}"[:220])
     return True
 
 
@@ -862,7 +903,7 @@ def record_failure(name, stage, e, log):
         st.update(status="waiting", error=f"{stage}: {e}")
         save_state(name, st)
         log(f"WAITING at {stage} (out of budget; nothing counted, continues at the next run): {e}")
-        notify("The Dime Story: waiting", f"{name} paused at {stage}, out of budget: {e}"[:220])
+        notify(f"{CHANNEL_NAME}: waiting", f"{name} paused at {stage}, out of budget: {e}"[:220])
         return 0
     if e.kind == "transient":
         rec["glitches"] = rec.get("glitches", 0) + 1
@@ -882,12 +923,12 @@ def record_failure(name, stage, e, log):
     save_state(name, st)
     if stuck:
         log(f"STUCK at {stage} ({count}): {e}")
-        notify("The Dime Story: step stuck",
+        notify(f"{CHANNEL_NAME}: step stuck",
                f"{name}: {stage} {count}. {e} Fix it, then: pipeline.py retry {name} --stage {stage}"[:240])
     else:
         what = "a network or service glitch" if e.kind == "transient" else "an error"
         log(f"FAILED at {stage} ({what}, {count}); the next run continues from here: {e}")
-        notify("The Dime Story: run failed", f"{name} stopped at {stage} ({what}); retried at the next run. {e}"[:220])
+        notify(f"{CHANNEL_NAME}: run failed", f"{name} stopped at {stage} ({what}); retried at the next run. {e}"[:220])
     return 1
 
 
@@ -902,7 +943,7 @@ def warn_empty_slot(log):
             h, m = map(int, hm.split(":"))
             if (h, m) > (today.hour, today.minute):
                 log(f"Nothing is scheduled for today's {hm} slot.")
-                notify("The Dime Story: no video today", f"Nothing is scheduled for today's {hm} slot.")
+                notify(f"{CHANNEL_NAME}: no video today", f"Nothing is scheduled for today's {hm} slot.")
             return
 
 
@@ -959,10 +1000,10 @@ def run_locked(args, log, resume_only):
         except StageError as e:
             if e.kind == "budget":
                 log(f"WAITING at scout (out of budget): {e}")
-                notify("The Dime Story: waiting", f"The scout is out of budget; it continues at the next run. {e}"[:220])
+                notify(f"{CHANNEL_NAME}: waiting", f"The scout is out of budget; it continues at the next run. {e}"[:220])
                 return 0
             log(f"FAILED at scout: {e}")
-            notify("The Dime Story: scout failed", f"{e} It continues at the next run."[:220])
+            notify(f"{CHANNEL_NAME}: scout failed", f"{e} It continues at the next run."[:220])
             return 1
         st = load_state(name)
     if args.dry_run:
@@ -996,7 +1037,7 @@ def run_locked(args, log, resume_only):
             st.update(status="held", error=f"{stage}: {e}")
             save_state(name, st)
             log(f"HELD at {stage}: {e}")
-            notify("The Dime Story: video held", f"{name}: {e}"[:220])
+            notify(f"{CHANNEL_NAME}: video held", f"{name}: {e}"[:220])
             return 1
         except StageError as e:
             if e.rewind and e.rewind not in rewound:
@@ -1075,15 +1116,15 @@ def cmd_audit(args):
             fields={"DATE": today.isoformat(), "MONTH": month, "STATS": str(stats.relative_to(ROOT))}), log)
     except StageError as e:
         log(f"audit FAILED ({e.kind}): {e}")
-        notify("The Dime Story: audit failed", f"{e} It runs again tomorrow."[:220])
+        notify(f"{CHANNEL_NAME}: audit failed", f"{e} It runs again tomorrow."[:220])
         return 1
     if not out.exists():
         log("audit said done but wrote no report")
-        notify("The Dime Story: audit failed", "The audit wrote no report; it runs again tomorrow.")
+        notify(f"{CHANNEL_NAME}: audit failed", "The audit wrote no report; it runs again tomorrow.")
         return 1
     fix = (re.search(r"AUDIT DONE:\s*(.+)", result) or [None, "see the report"])[1].strip()
     log(f"audit: {out.relative_to(ROOT)}; fix: {fix}")
-    notify("The Dime Story: monthly audit", f"{fix} ({out.relative_to(ROOT)})"[:220])
+    notify(f"{CHANNEL_NAME}: monthly audit", f"{fix} ({out.relative_to(ROOT)})"[:220])
     return 0
 
 
@@ -1132,7 +1173,14 @@ def cmd_status(_args):
             extra = f"[retry: pipeline.py retry {name} --stage {st['stuck_stage']}] " + extra
         print(f"{name:40} {st['status']:18} {extra[:160]}")
     print(f"\nPaused: {'yes' if PAUSE.exists() else 'no'}.  Next slots: "
-          + ", ".join(t.strftime('%a %d %b %H:%M') for t in next_slots(3)))
+          + ", ".join(t.strftime('%a %d %b %H:%M') for t in next_slots(3))
+          + "  (days already taken on YouTube are skipped when scheduling)")
+    import shutil
+    c = {"max_gb": 100, "min_free_gb": 5, **config().get("cleanup", {})}
+    used = subprocess.run(["du", "-sk", str(ROOT)], capture_output=True, text=True).stdout.split()
+    used_gb = int(used[0]) / 1024 ** 2 if used else 0
+    print(f"Disk: folder {used_gb:.1f} of {c['max_gb']} GB; {shutil.disk_usage(ROOT).free / 1024 ** 3:.0f} GB free "
+          f"on the disk (keeping {c['min_free_gb']} GB).")
 
 
 def taken_days():
@@ -1147,13 +1195,37 @@ def taken_days():
     return days
 
 
+def youtube_taken_days(log=print):
+    """Days that already have a long video scheduled or published on YouTube that the pipeline didn't make
+    (an existing channel's own uploads, a video uploaded by hand). Read-only, a few units of API quota;
+    any error just means nothing extra is avoided. Off with "respect_youtube_schedule": false."""
+    if not config().get("respect_youtube_schedule", True):
+        return set()
+    try:
+        sys.path.insert(0, str(TOOLS / "youtube"))
+        import stats
+        import upload as yup
+        _, videos = stats.list_uploads(yup.YouTube(), limit=50)
+    except BaseException as e:  # noqa: BLE001  (upload.py exits when there's no sign-in)
+        log(f"  (couldn't read the channel's own schedule from YouTube: {type(e).__name__}; going on)")
+        return set()
+    days = set()
+    for v in videos:
+        if v["kind"] != "long":
+            continue
+        when = v.get("publish_at") or (v["published"] if v["privacy"] == "public" else None)
+        if when:
+            days.add(datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone(tz()).date())
+    return days
+
+
 def tz():
     return ZoneInfo(config()["timezone"])
 
 
-def next_slots(n, after=None):
+def next_slots(n, after=None, extra_taken=()):
     after = after or datetime.now(tz()) + timedelta(hours=1)
-    taken = taken_days()
+    taken = taken_days() | set(extra_taken)
     slots = []
     for i in range(0, 60):
         day = (after + timedelta(days=i)).date()
@@ -1211,7 +1283,8 @@ def approve(name, now=False, at=None, auto=False, log=print):
         when = datetime.fromisoformat(at)
         when = when if when.tzinfo else when.replace(tzinfo=tz())
     else:
-        when = next_slots(1)[0]
+        busy = youtube_taken_days(log)
+        when = next_slots(1, extra_taken=busy)[0]
     main_time = when or datetime.now(tz()).replace(second=0, microsecond=0)
     m["main"]["publish_at"] = main_time.isoformat()
     for sh, t in zip(m.get("shorts", []), shorts_times(main_time, len(m.get("shorts", [])))):
@@ -1240,7 +1313,7 @@ def approve(name, now=False, at=None, auto=False, log=print):
     msg = f"{name}: {'public now' if now else 'scheduled for ' + when.strftime('%a %d %b %H:%M')}"
     log(msg)
     if auto:
-        notify("The Dime Story: scheduled", msg + f" https://youtu.be/{ustate['main']['video_id']}")
+        notify(f"{CHANNEL_NAME}: scheduled", msg + f" https://youtu.be/{ustate['main']['video_id']}")
     return when
 
 
@@ -1253,7 +1326,7 @@ def cmd_approve(args):
 
 def main():
     import os
-    if os.environ.get("DIME_WRITER"):
+    if os.environ.get("YT_PIPELINE_WRITER") or os.environ.get("DIME_WRITER"):
         sys.exit("pipeline.py can't run inside the writer.")
     import argparse
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

@@ -1,0 +1,31 @@
+{
+  "name": "My Channel",
+  "slug": "mychannel",
+  "handle": "@MyChannel",
+  "tagline": "",
+  "niche": "",
+  "end_card_line": "Subscribe for the next story.",
+  "contact": "contact via channel",
+  "youtube_category": 27,
+  "colors": {
+    "background": "#F4EFE6",
+    "text": "#3A3A3A",
+    "primary": "#1E2A44",
+    "accent": "#E0A243",
+    "dark": "#141414"
+  },
+  "fonts": {
+    "headline": {
+      "family": "Archivo Black",
+      "fallback": "sans-serif",
+      "ttf": "brandkit/fonts/headline.ttf"
+    },
+    "body": {
+      "family": "Lora",
+      "fallback": "serif"
+    },
+    "css": "https://fonts.googleapis.com/css2?family=Archivo+Black&family=Lora:ital,wght@0,400;0,600;1,400&display=block"
+  },
+  "logo": "brandkit/logo.png",
+  "paper_lines": false
+}

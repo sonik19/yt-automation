@@ -1,0 +1,17 @@
+{
+  "timezone": "UTC",
+  "long_slots": ["Mon 16:00", "Wed 16:00", "Fri 16:00"],
+  "shorts_schedule": [[1, "18:00"], [2, "12:00"], [2, "16:00"], [3, "12:00"]],
+  "min_elevenlabs_left": 20000,
+  "notify": true,
+  "auto_topics": true,
+  "auto_approve": false,
+  "run_on": null,
+  "writer": {"enabled": true, "max_budget_usd": 30, "model": null, "require_script_approval": true, "timeout_minutes": 240},
+  "verify": {"max_budget_usd": 15, "max_revisions": 2},
+  "scout": {"max_budget_usd": 15},
+  "qc": {"override_after_hours": 2},
+  "cleanup": {"max_gb": 100, "min_free_gb": 5, "min_age_days": 7, "published_by_hand_up_to": 0},
+  "respect_youtube_schedule": true,
+  "jobs": {"run": "01:00", "catchup": "10:00", "audit": "11:00", "cleanup": "03:00", "cleanup_day": 1}
+}

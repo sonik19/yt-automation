@@ -1,14 +1,18 @@
-# Allowlist: only the code goes to GitHub. Media, builds, research, keys and tokens stay local.
+# Allowlist: the repo is the yt-automation plugin (engine, skills, templates). This folder is also a
+# working channel folder, so everything else here (channel.json, channel/, scripts/, media, builds,
+# research, keys and tokens) stays local.
 /*
 !/.gitignore
 !/README.md
 !/LICENSE
+!/.claude-plugin/
+!/skills/
+!/templates/
 !/tools/
-!/launchd/
-!/pipeline-config.json
-!/scripts/
-/scripts/*/*
-!/scripts/*/build_visuals.py
+
+# one channel's own logo script, kept locally
+/tools/brand_assets.py
+/tools/VERSION
 
 # never, even inside allowed folders
 .env

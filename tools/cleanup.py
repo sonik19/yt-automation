@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "pipeline-config.json"
 LOCK = ROOT / ".pipeline.lock"
 LOGS = ROOT / "logs"
-DEFAULTS = {"max_gb": 100, "min_age_days": 7, "published_by_hand_up_to": 12, "lock_wait_minutes": 360}
+DEFAULTS = {"max_gb": 100, "min_free_gb": 5, "min_age_days": 7, "published_by_hand_up_to": 0, "lock_wait_minutes": 360}
 GB = 1024 ** 3
 MEDIA = (".mp4", ".mov", ".m4a", ".mp3", ".wav", ".jpg", ".jpeg", ".png", ".webm")
 
@@ -112,7 +112,8 @@ class Log:
 def notify(msg):
     sys.path.insert(0, str(ROOT / "tools"))
     from check_setup import notify as send_notification
-    send_notification("The Dime Story: disk cleanup", msg)
+    from channel import NAME
+    send_notification(f"{NAME}: disk cleanup", msg)
 
 
 def main():
@@ -124,17 +125,21 @@ def main():
         log(f"run_on is {run_on!r} in pipeline-config.json and this machine is {socket.gethostname()!r}: nothing done.")
         return 0
     limit = cfg["max_gb"] * GB
+    min_free = cfg["min_free_gb"] * GB
+    held = "--held-lock" in sys.argv  # called by the pipeline, which already holds the lock
 
     total = size_of(ROOT)
-    log(f"yt-videos is {total / GB:.1f} GB (limit {cfg['max_gb']} GB)")
-    if total <= limit:
+    free = shutil.disk_usage(ROOT).free
+    log(f"{ROOT.name} is {total / GB:.1f} GB (limit {cfg['max_gb']} GB); {free / GB:.1f} GB free on the disk "
+        f"(keeping {cfg['min_free_gb']} GB free)")
+    if total <= limit and free >= min_free:
         log("Under the limit: nothing touched.")
         return 0
 
     # don't delete under a running pipeline (it may be rendering from build/)
     lock = LOCK.open("w")
     waited = 0
-    while not dry:
+    while not dry and not held:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             break
@@ -163,7 +168,7 @@ def main():
 
     freed, deleted = 0, []
     for name, kind, paths in plan:
-        if total - freed <= limit:
+        if total - freed <= limit and free + freed >= min_free:
             break
         size = sum(size_of(p) for p in paths)
         log(f"  {'would delete' if dry else 'delete'} {name} {kind}: {size / GB:.2f} GB "
@@ -175,9 +180,9 @@ def main():
         freed += size
 
     after = total - freed
-    if after > limit:
-        log(f"Still {after / GB:.1f} GB after deleting everything allowed: the rest is unpublished, "
-            f"recent, or never deleted (scripts, research…).")
+    if after > limit or free + freed < min_free:
+        log(f"Still {after / GB:.1f} GB ({(free + freed) / GB:.1f} GB free) after deleting everything allowed: "
+            f"the rest is unpublished, recent, or never deleted (scripts, research…).")
     log(f"{'Would free' if dry else 'Freed'} {freed / GB:.1f} GB; folder {'would be' if dry else 'is'} about {after / GB:.1f} GB.")
     if deleted:
         with (LOGS / "cleanup-deleted.md").open("a") as f:

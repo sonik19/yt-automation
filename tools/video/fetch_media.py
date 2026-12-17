@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from channel import user_agent  # noqa: E402
 import commons  # noqa: E402
 import pixabay  # noqa: E402
 from beats import ROOT, project  # noqa: E402
@@ -29,7 +31,7 @@ def main():
         path = media / f"px_{key}.mp4"
         if not path.exists():
             media.mkdir(parents=True, exist_ok=True)
-            req = urllib.request.Request(item["url"], headers={"User-Agent": "dime-story-fetch/1.0"})
+            req = urllib.request.Request(item["url"], headers={"User-Agent": user_agent("archival")})
             path.write_bytes(urllib.request.urlopen(req, timeout=600).read())
         credits_file = media / "credits.json"
         credits = json.loads(credits_file.read_text()) if credits_file.exists() else {}

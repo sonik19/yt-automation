@@ -19,7 +19,10 @@ from pathlib import Path
 
 API = "https://commons.wikimedia.org/w/api.php"
 # Wikimedia asks API clients to identify themselves.
-USER_AGENT = "TheDimeStoryVideoTools/1.0 (YouTube documentary production; contact via channel)"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from channel import user_agent  # noqa: E402
+
+USER_AGENT = user_agent("commons")
 OK_LICENSES = re.compile(r"^(public domain|pd\b|pd-|cc0|cc by(?!-sa|-nc|-nd)|no restrictions)", re.I)
 
 

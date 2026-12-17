@@ -1,0 +1,22 @@
+{
+  "cards": {
+    "stake_v": {"type": "statement", "big": ["$16B"], "small": "[what the number is]"},
+    "quote_v": {"type": "quote", "text": "[exact words]", "who": "[who said it, year]"}
+  },
+  "shorts": [
+    {
+      "id": "first-short",
+      "title": "[Short title]",
+      "music": {"track": "tension", "offset": 0},
+      "hook_text": ["[TWO SHORT", "LINES]"],
+      "beats": [
+        {"text": "[A new first line, written for the Short: the strongest fact, in a question or a contrast.]",
+         "shots": [{"photo": "subject", "fill": true, "x": 0.5}]},
+        {"text": "[The middle: two or three beats, each one claim from sources.md.]",
+         "shots": [{"card": "stake_v"}, {"px": 123456}]},
+        {"text": "[The last line, which loops back to the first.]",
+         "shots": [{"card": "quote_v"}]}
+      ]
+    }
+  ]
+}

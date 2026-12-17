@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- FORMAT EXAMPLE. Rendered at 1280x720 by tools/screenshot.sh, then saved as .jpg under 2 MB.
+     Colors and fonts: channel.json (colors.background/text/primary/accent/dark, fonts.headline/body).
+     At most three words. An archival photo or a stock frame; never an AI image of a real person. -->
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&display=block" rel="stylesheet">
+<style>
+  :root { --background:#F4EFE6; --primary:#1E2A44; --accent:#E0A243; --dark:#141414; }
+  html,body { margin:0; width:1280px; height:720px; overflow:hidden; background:var(--dark); }
+  .photo { position:absolute; inset:0; background:url("../../build/NN-name/media/[photo].jpg") center/cover;
+           filter:contrast(1.1) saturate(.9); }
+  .shade { position:absolute; inset:0; background:linear-gradient(90deg,rgba(0,0,0,.75) 0%,rgba(0,0,0,0) 60%); }
+  .words { position:absolute; left:64px; top:50%; transform:translateY(-50%);
+           font-family:'Archivo Black',sans-serif; font-size:120px; line-height:1.02; color:#fff;
+           text-shadow:0 6px 24px rgba(0,0,0,.6); }
+  .words b { color:var(--accent); font-weight:normal; }
+</style></head><body>
+  <div class="photo"></div><div class="shade"></div>
+  <div class="words">[TWO]<br><b>[WORDS]</b></div>
+</body></html>

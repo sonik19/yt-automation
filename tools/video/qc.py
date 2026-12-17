@@ -30,7 +30,10 @@ from beats import ROOT, project  # noqa: E402
 
 TAIL = 6.0
 ALLOWED_LICENSE = re.compile(r"^(public domain|pd\b.*|cc0.*|cc[- ]by( \d(\.\d)?)?( [a-z]+)?)$", re.I)
-FONT = ROOT / "brandkit" / "fonts" / "ArchivoBlack-Regular.ttf"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from channel import CHANNEL, headline_ttf  # noqa: E402
+
+FONT = headline_ttf() or Path("/nonexistent")
 
 
 class Report:
@@ -120,7 +123,7 @@ def contact_sheet(video, timeline, out):
     tmp.mkdir(parents=True, exist_ok=True)
     w, h, cols = 384, 216, 6
     rows = (len(beats) + cols - 1) // cols
-    sheet = Image.new("RGB", (cols * w, rows * (h + 28)), "#15130F")
+    sheet = Image.new("RGB", (cols * w, rows * (h + 28)), CHANNEL["colors"]["dark"])
     draw = ImageDraw.Draw(sheet)
     font = ImageFont.truetype(str(FONT), 16) if FONT.exists() else ImageFont.load_default()
     for i, (bid, t) in enumerate(beats):
@@ -130,7 +133,7 @@ def contact_sheet(video, timeline, out):
         x, y = (i % cols) * w, (i // cols) * (h + 28)
         if f.exists():
             sheet.paste(Image.open(f), (x, y + 28))
-        draw.text((x + 6, y + 4), f"{bid}  {int(t) // 60}:{int(t) % 60:02d}", fill="#F2E8D5", font=font)
+        draw.text((x + 6, y + 4), f"{bid}  {int(t) // 60}:{int(t) % 60:02d}", fill=CHANNEL["colors"]["background"], font=font)
     sheet.save(out, quality=85)
     for f in tmp.glob("*.jpg"):
         f.unlink()

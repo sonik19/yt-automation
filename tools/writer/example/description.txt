@@ -1,0 +1,15 @@
+[Two or three sentences: what the video shows, with the three search queries it should win in the
+first two lines.]
+
+Related: "[an earlier video's title]" on the channel.
+
+{{chapters}}
+
+In this video:
+- [Primary source, year]
+- [Contemporary newspaper, date]
+
+Credits
+{{credits}}
+
+#[topic] #[topic] #[topic]

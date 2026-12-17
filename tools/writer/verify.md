@@ -4,7 +4,7 @@ You are running headless, and you did not write this video. Nobody reviews it af
 it, it is voiced, rendered and published on YouTube automatically. Your job is to catch anything that
 would embarrass the channel or mislead a viewer. Be strict; a failed check only costs a rewrite.
 
-Read `CLAUDE.md` (already loaded), then in `scripts/{NAME}/`: `script.md`, `sources.md`,
+Read `CLAUDE.md` (already loaded) and `channel/style.md`, then in `scripts/{NAME}/`: `script.md`, `sources.md`,
 `writer-report.md`, `shorts.json`, `description.txt`, `upload.json` (the title, the Shorts' titles and
 descriptions), and the thumbnail text in `videos/thumbnails/{NAME}.html`. If a previous
 `verify-report.json` exists, re-check its issues first.

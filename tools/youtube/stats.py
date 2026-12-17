@@ -74,17 +74,13 @@ def sheet(urls, size, path):
     img.save(path)
 
 
-def main():
-    out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else \
-        ROOT / "analytics" / date.today().isoformat()
-    out = out if out.is_absolute() else ROOT / out
-    out.mkdir(parents=True, exist_ok=True)
-    yt = up.YouTube()
-
-    ch = yt.call("GET", "/channels", {"part": "snippet,statistics,contentDetails", "mine": "true"})["items"][0]
+def list_uploads(yt, limit=200, parts="snippet,statistics,contentDetails"):
+    """The signed-in channel and its newest uploads (up to `limit`), newest first: title, publish time,
+    length, long or Short, privacy, scheduled time, views, likes, comments, thumbnail URL."""
+    ch = yt.call("GET", "/channels", {"part": parts, "mine": "true"})["items"][0]
     uploads_pl = ch["contentDetails"]["relatedPlaylists"]["uploads"]
     ids, token = [], None
-    while len(ids) < 200:
+    while len(ids) < limit:
         params = {"part": "contentDetails", "playlistId": uploads_pl, "maxResults": "50"}
         if token:
             params["pageToken"] = token
@@ -109,12 +105,22 @@ def main():
                 "thumbnail": (v["snippet"].get("thumbnails", {}).get("high") or {}).get("url"),
             })
     videos.sort(key=lambda v: v["published"], reverse=True)
+    return ch, videos
+
+
+def main():
+    out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else \
+        ROOT / "analytics" / date.today().isoformat()
+    out = out if out.is_absolute() else ROOT / out
+    out.mkdir(parents=True, exist_ok=True)
+    yt = up.YouTube()
+    ch, videos = list_uploads(yt)
 
     today = date.today()
     end = (today - timedelta(days=1)).isoformat()
     m = "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained"
     per_video_28 = report(yt, (today - timedelta(days=28)).isoformat(), end, m, "video", "-views", 200)
-    per_video_life = report(yt, "2026-01-01", end, m, "video", "-views", 200)
+    per_video_life = report(yt, ch["snippet"]["publishedAt"][:10], end, m, "video", "-views", 200)
     daily = report(yt, (today - timedelta(days=90)).isoformat(), end,
                    "views,estimatedMinutesWatched,subscribersGained,subscribersLost", "day", "day")
 

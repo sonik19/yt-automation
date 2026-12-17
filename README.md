@@ -1,31 +1,122 @@
 # yt-automation
 
-Tools behind a faceless YouTube channel of narrated business stories: a nightly pipeline that picks a topic, writes and fact-checks the script with headless Claude Code, voices it with ElevenLabs, renders the video and Shorts with ffmpeg, uploads them through the YouTube Data API and schedules them.
+A faceless YouTube channel that runs itself, as a Claude Code plugin. Every night it picks a topic,
+researches and writes the script with headless Claude Code, has an independent fact-check judge it,
+voices it with ElevenLabs, builds the visuals from stock footage, public-domain archival photos and
+branded cards, renders the video and its Shorts with ffmpeg, uploads them through the YouTube Data
+API and schedules them into your publish slots. Claude walks you through setting it up.
 
-## Built on
+It was built for, and runs, a channel of narrated business stories; everything about that channel
+(name, brand, niche, voice) now lives in each channel's own folder, so it works for any narrated niche.
 
-The writing, packaging and audit steps are based on [youtube-agent-skill](https://github.com/Jakeschincariol/youtube-agent-skill) (MIT), a set of Claude skills for running a YouTube channel. The headless Claude runs use them at each step:
+## Install
 
-- `yt-viral`: the scout ranks what's working in the niche before picking a topic.
-- `yt-script`: hooks written off its formulas and scored with `hookscore.py`, then the full script.
-- `yt-shorts`: the Shorts cut from each long video.
-- `yt-package`: titles and thumbnail text linted together with `title.py`.
-- `yt-seo` and `yt-chapters`: descriptions, tags and chapters.
-- `yt-audit`: the monthly channel audit, whose guidance feeds back into the scout and writer.
+In Claude Code:
 
-The skills aren't included here; install them into `~/.claude/skills/`, and keep the voice profile in `~/.claude/youtube/voice.md`.
+```
+/plugin marketplace add sonik19/yt-automation
+/plugin install yt-automation@yt-automation
+```
 
-## Layout
+Then start the guided setup:
 
-- `tools/pipeline.py`: the daily pipeline (scout → write → verify → voice → visuals → render → shorts → package → qc → upload → schedule). State per video in `scripts/NAME/pipeline.json`.
-- `tools/writer/`: briefs for the headless Claude runs (scout, writer, fact-check, revise).
-- `tools/video/`: voiceover, stock/Commons media, graphics, render, Shorts, QC.
-- `tools/youtube/upload.py`: resumable uploads, thumbnails, captions, scheduling (standard library only).
-- `tools/cleanup.py`: monthly disk cleanup, keeps the project under a size limit.
-- `launchd/`: macOS LaunchAgents (replace `YOUR_USER`, copy to `~/Library/LaunchAgents/`).
-- `scripts/NN-name/build_visuals.py`: per-video shot timing.
-- `pipeline-config.json`: slots, Shorts timetable, budgets, autonomy switches.
+```
+/yt-automation:setup
+```
 
-## Setup
+It works for a **new channel** or one that's **already running**. For an existing channel, setup reads it
+first (read-only): its videos, so the pipeline never repeats a topic; its rhythm, length and colors, so
+the new videos continue what viewers know; and its schedule, so a pipeline video never lands on a day
+you already have one.
 
-Needs Python 3, ffmpeg, Pillow, and a `.env` in the project root (never committed) with `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL_ID`, `PIXABAY_API_KEY`, `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`. Run `python3 tools/check_setup.py`, then `python3 tools/youtube/upload.py auth`.
+Setup creates your channel folder, interviews you about the channel (niche, what makes a topic yours,
+length, brand colors and fonts, logo, publish schedule, how much disk it may use, how hands-off it should be), walks you through the keys
+and the YouTube sign-in, makes your music beds, installs the YouTube writing skills, shows you sample
+cards in your brand, and switches on the nightly runs. You paste keys into `.env` yourself; Claude never
+asks for them in chat.
+
+## Skills
+
+| Skill | What it does |
+|---|---|
+| `/yt-automation:setup` | Guided onboarding for a new channel (or to finish one) |
+| `/yt-automation:new-video` | Shape a topic and angle with you and queue it |
+| `/yt-automation:status` | What's queued, running, failed, scheduled and published |
+| `/yt-automation:doctor` | Why a run failed or nothing uploaded, and the fix |
+| `/yt-automation:update` | Copy a new engine version into a channel folder after a plugin update |
+
+## What you need
+
+- **Claude Pro or Max**: the writer, fact-check, scout and monthly audit run as headless Claude Code on
+  your plan (roughly $20–45 of usage per video; a usage limit just pauses the video until the next night).
+- **ElevenLabs**: the narrator (your cloned voice or a library voice) and the music; about 15–20K
+  characters per 10-minute video.
+- **Pixabay** (free) for stock footage; **Wikimedia Commons** for archival photos (only public domain,
+  CC0 or CC BY, checked per photo).
+- **YouTube Data API v3**: a Google Cloud project with a Desktop-app OAuth client (free; setup explains it).
+- **[youtube-agent-skill](https://github.com/Jakeschincariol/youtube-agent-skill)** (MIT) in
+  `~/.claude/skills/`: the writer uses `yt-script`, `yt-shorts`, `yt-package`, `yt-seo` and
+  `yt-chapters` at their steps, the scout `yt-viral`, the audit `yt-audit`. Setup installs it.
+- A Mac or a Linux server that's on at night, with Python 3.10+, ffmpeg, Pillow and Google Chrome or
+  Chromium. `tools/server/` sets up an Ubuntu server in one script.
+- Optional: the free [ntfy](https://ntfy.sh) app for failure and publish alerts on your phone.
+
+## How it works
+
+```
+scout -> write -> verify -> preflight -> voice -> visuals -> render -> shorts -> package -> thumbnail -> qc -> upload -> schedule
+```
+
+- **Scout** (when the queue is empty): finds what's working in your niche, checks the competition, and
+  writes an outline for an angle nobody has taken.
+- **Writer**: research first (primary or contemporary sources for every figure), then the script,
+  sources, visuals plan, Shorts, title, thumbnail, description and upload plan.
+- **Verify**: a separate Claude run that didn't write the video opens the sources and fails anything
+  not literally true, hardest on the title, thumbnail and hook. A video that keeps failing is held,
+  never published.
+- **Render**: voice timed to the word, cuts timed to the voice, cards in your brand, music beds mixed
+  to -14 LUFS, captions, chapters, credits. **QC** checks loudness, black frames, silence, licenses,
+  chapters and files before anything uploads.
+- **Upload and schedule**: uploads go up private, then get a publish time in your next free slot,
+  automatically or after your approval (your choice in `pipeline-config.json`).
+- **Disk**: a video needs about 2.5 GB while it's made and 0.3–0.5 GB finished. You set how much the
+  folder may use; at the limit, files of published videos are removed oldest first (YouTube keeps the
+  videos), never scripts, sources or anything unpublished, and with no room left it waits and alerts you.
+- **Never stalls**: glitches retry, usage limits wait for the next night, a failing check is let
+  through after a time limit (except license problems and missing files), and a video that keeps
+  failing is set aside so the next one starts.
+
+The details for Claude and for you are in [`tools/ENGINE.md`](tools/ENGINE.md).
+
+## Repository layout
+
+- `.claude-plugin/`: plugin and marketplace manifests.
+- `skills/`: the five skills above.
+- `tools/`: the engine (copied into each channel folder, so scheduled jobs don't depend on the plugin's
+  install path): `pipeline.py`, `video/`, `youtube/`, `writer/` (the headless Claude briefs and a format
+  example), `schedule.py` (launchd or systemd jobs), `init_channel.py`, `server/` (Ubuntu setup).
+- `templates/`: what a new channel folder starts with.
+
+A channel folder holds `channel.json`, `channel/style.md`, `channel/pronunciation.json`,
+`pipeline-config.json`, `.env`, `scripts/`, `videos/`, `music/` and the rest. Keep it out of public repos:
+it holds your keys.
+
+## Without the plugin
+
+```bash
+git clone https://github.com/sonik19/yt-automation.git
+python3 yt-automation/tools/init_channel.py create ~/youtube/my-channel
+```
+
+then open Claude Code in `~/youtube/my-channel` and ask it to follow
+`yt-automation/skills/setup/SKILL.md`.
+
+## Rules it keeps
+
+Every claim in the narration has a source. Real people appear only in archival photos, never as AI
+images. Uploads carry YouTube's altered-content disclosure when the narrator is a synthetic or cloned
+voice. Stock and archival media are credited in every description.
+
+## License
+
+Apache 2.0. youtube-agent-skill is MIT and is installed separately, not bundled.

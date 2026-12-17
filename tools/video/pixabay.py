@@ -29,7 +29,7 @@ PER_QUERY = 6
 
 
 def _get(url, timeout=60):
-    req = urllib.request.Request(url, headers={"User-Agent": "TheDimeStoryVideoTools/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": _ua()})
     return urllib.request.urlopen(req, timeout=timeout).read()
 
 
@@ -89,10 +89,22 @@ def thumbnail(hit):
     return Image.new("RGB", (320, 180), "#333333")
 
 
+def _ua():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from channel import user_agent
+    return user_agent("pixabay")
+
+
+def _headline_ttf():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from channel import headline_ttf
+    return headline_ttf() or "/nonexistent"
+
+
 def sheet_font(size):
     """Helvetica on a Mac, DejaVu on Ubuntu (fonts-dejavu-core), else the brand font, else Pillow's own."""
     for f in ("/System/Library/Fonts/Helvetica.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-              str(Path(__file__).resolve().parents[2] / "brandkit" / "fonts" / "ArchivoBlack-Regular.ttf")):
+              str(_headline_ttf())):
         if Path(f).exists():
             return ImageFont.truetype(f, size)
     return ImageFont.load_default()

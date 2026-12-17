@@ -1,13 +1,15 @@
 # Writer brief: make video {NAME} ready for the pipeline
 
-You are running headless, with no one to ask. Your job is the writing half of a Dime Story video, the
+You are running headless, with no one to ask. Your job is the writing half of a {CHANNEL} video, the
 half a Claude session used to do with the creator: research, script, sources, fact-check, visuals plan,
 Shorts, packaging. When you finish, `python3 tools/pipeline.py run {NAME}` must be able to voice,
 render, check and upload it (as private) with no further help. The creator approves it before it goes
 public, so when something can't be verified, say so in the files instead of guessing.
 
 The project's rules are in `CLAUDE.md` (already loaded). Read it closely: it holds the formats,
-the tools, and lessons that cost real time to learn. The rules that matter most here:
+the tools, and lessons that cost real time to learn. The channel's own rules (niche, what makes a
+topic, length, structure, closing line) are in `channel/style.md`: read it too. The rules that matter
+most here:
 
 - **Facts:** every claim in the narration has a source in `sources.md`. Never invent a number, a date,
   a quote or a source. If you can't confirm something, hedge it in the narration ("by one account",
@@ -54,13 +56,13 @@ scores and your choice in `writer-report.md`.
 ## Inputs
 
 - `scripts/{NAME}/outline.md` or `scripts/{NAME}/topic.md`: the topic, angle and beats if planned.
-- Any `research/*competition*.md` it names, and `topics-batch-2.md` for the channel's reasoning.
-- **The model to follow is video 12**, `scripts/12-kreuger-swedish-match/`: read its `script.md`,
-  `sources.md`, `build_visuals.py`, `shorts.json` and `upload.json`, its section in
-  `videos/shorts/upload.md`, `videos/12-kreuger-swedish-match-description.txt` and
-  `videos/thumbnails/12-kreuger-swedish-match.html`. Match their formats exactly, and match its
-  sourcing standard: a Senate hearing, a biography read in full text, SEC filings, the company's
-  annual report.
+- Any `research/*competition*.md` it names, and `channel/style.md` for the channel's reasoning.
+- `channel/existing-videos.md`, if it exists: the channel's earlier uploads. Don't repeat them; a
+  related earlier video is a good "Related:" line in the description.
+- **The model to follow is `{MODEL_DIR}/`**: read its `script.md`, `sources.md`, `build_visuals.py`,
+  `shorts.json` and `upload.json`, its description `{MODEL_DESC}`, its thumbnail `{MODEL_THUMB}`, and
+  its section in `videos/shorts/upload.md` if there is one. Match their formats exactly, and match
+  the sourcing standard `channel/style.md` describes.
 
 ## Steps
 
@@ -75,28 +77,27 @@ scores and your choice in `writer-report.md`.
    - Work through every open check the outline lists, and record the result.
    - A fact that needs a book or page you can't open (paywalled, loan-only, blocked) stays an open
      check, and the narration hedges it or leaves it out.
-   Expect dozens of searches and fetches for a 10-minute video; video 12 used a full Senate
-   hearing and a biography. Write what you find into `sources.md` as you go.
+   Expect dozens of searches and fetches for a 10-minute video. Write what you find into
+   `sources.md` as you go.
 2. **`script.md`** (with `yt-script`): header notes (working title, upload title ideas with
    character counts, angle, word count, the winning hook and its formula), then `---`, then `## `
-   segments, each beat an `[ON SCREEN: ...]` note followed by its narration. 1,300–1,650 words
-   (about 9–11 minutes at ~155 wpm). A person at the center. No segment over about 1:55 spoken
-   (one music track). Close with the channel's closing line, reusing the previous video's take as
-   the recent videos do (see how video 12's last segment does it).
+   segments, each beat an `[ON SCREEN: ...]` note followed by its narration. Length, structure
+   and the closing line as `channel/style.md` says. No segment over about 1:55 spoken (one music
+   track).
 3. **`sources.md`**: one line per claim, the source, and the exact supporting words where it's a
    quote or number. End with "Open checks".
 4. **Fact-check pass.** Re-read the script against `sources.md` claim by claim: every number, date,
    name and quote. Fix or hedge anything that doesn't match. Add the respellings of hard names to
-   `PRONUNCIATION` in `tools/video/beats.py` only if the voice would plainly get them wrong.
+   `channel/pronunciation.json` (an ordered "written": "said" object) only if the voice would plainly get them wrong.
 5. **Voice and visuals.** Run `python3 tools/video/voiceover.py {NAME}` (the cuts are timed to the
    voice). Pick clips from Pixabay contact sheets and photos from Commons, then write
-   `scripts/{NAME}/build_visuals.py` modelled on video 12's (chapters per `yt-chapters`), run it,
+   `scripts/{NAME}/build_visuals.py` modelled on the model video's (chapters per `yt-chapters`), run it,
    then run `python3 tools/video/fetch_media.py {NAME}` and `python3 tools/video/graphics.py {NAME}`
    to prove the plan works. Look at a few rendered cards. Don't run `render.py`; the pipeline does.
 6. **`shorts.json`** (with `yt-shorts`): 3–4 Shorts, each a self-contained moment with a new first
    line and a last line that loops back to it, the first frame a strong image (see the analytics
-   memory in CLAUDE.md). Append this video's section to `videos/shorts/upload.md` in video 12's
-   format (Day 1..N, title, description, hashtags), including the opening-line test round.
+   memory in CLAUDE.md). Append this video's section to `videos/shorts/upload.md` in the model's
+   format (Day 1..N, title, description, hashtags).
 7. **Packaging** (with `yt-package`, then `yt-seo`). The upload title: 40–60 characters, a number,
    name or date, nothing the video doesn't pay off. Write `scripts/{NAME}/description.txt`: the
    summary paragraph, a line on a related earlier video, `{{chapters}}`, an "In this video" sources
@@ -105,7 +106,7 @@ scores and your choice in `writer-report.md`.
    archival photo or a stock frame, never an AI person), rendered with `tools/screenshot.sh` to
    `.png` and saved as `.jpg` under 2 MB.
 8. **`upload.json`**: write it yourself (`tools/youtube/*` is off limits) in the same shape as
-   video 12's: `defaults.contains_synthetic_media: true`, category 27, `main.description_file` =
+   the model's: `defaults.contains_synthetic_media: true`, category {CATEGORY}, `main.description_file` =
    `videos/{NAME}-description.txt` (the pipeline fills it from your template), `tags_file`,
    `thumbnail`, `captions` = `videos/{NAME}.srt`, `publish_at: null`, the Shorts with `publish_at`
    "+1d", "+2d"…, and `prechecks`: always "Listened through the final mp4", plus one per open check

@@ -1,0 +1,32 @@
+{
+  "defaults": {
+    "language": "en",
+    "category_id": "27",
+    "made_for_kids": false,
+    "contains_synthetic_media": true,
+    "notify_subscribers": true,
+    "playlist_id": null
+  },
+  "main": {
+    "file": "videos/NN-name.mp4",
+    "title": "[Upload title, 40-60 characters]",
+    "description_file": "videos/NN-name-description.txt",
+    "tags_file": "videos/NN-name-tags.txt",
+    "thumbnail": "videos/thumbnails/NN-name.jpg",
+    "captions": "videos/NN-name.srt",
+    "publish_at": null
+  },
+  "shorts": [
+    {
+      "id": "first-short",
+      "file": "videos/shorts/NN-name-first-short.mp4",
+      "title": "[Short title]",
+      "description": "[Two or three sentences.]\nFull story: \"[main title]\" on the channel.\nStock footage: Pixabay. Archival: [photo], [license] (Wikimedia Commons). Narration: [voice credit].\n#[tag] #[tag] #[tag]",
+      "publish_at": "+1d"
+    }
+  ],
+  "prechecks": [
+    {"text": "Listened through the final mp4", "done": false},
+    {"text": "[One per open check that touches the narration: what to confirm]", "done": false}
+  ]
+}

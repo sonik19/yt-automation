@@ -1,14 +1,16 @@
 # Running the pipeline on an Ubuntu server
 
 The same code runs on macOS and Ubuntu (22.04 or newer). On the server, systemd user timers do what launchd
-does on the Mac, and alerts go to your phone through [ntfy](https://ntfy.sh) instead of macOS banners.
+does on the Mac (both written by `tools/schedule.py`), and alerts go to your phone through [ntfy](https://ntfy.sh) instead of macOS banners.
 
 | Job | Mac (launchd) | Server (systemd user timer) |
 |---|---|---|
-| nightly run | `com.thedimestory.pipeline`, 01:00 | `dime-pipeline.timer`, 01:00 Europe/Zurich |
-| catch-up | `com.thedimestory.catchup`, 10:00 | `dime-catchup.timer`, 10:00 |
-| monthly audit | `com.thedimestory.audit`, 11:00 daily | `dime-audit.timer`, 11:00 daily |
-| disk cleanup | `com.thedimestory.cleanup`, 1st 03:00 | `dime-cleanup.timer`, 1st 03:00 |
+| nightly run | `com.<slug>.pipeline`, 01:00 | `<slug>-pipeline.timer`, 01:00 in the channel's time zone |
+| catch-up | `com.<slug>.catchup`, 10:00 | `<slug>-catchup.timer`, 10:00 |
+| monthly audit | `com.<slug>.audit`, 11:00 daily | `<slug>-audit.timer`, 11:00 daily |
+| disk cleanup | `com.<slug>.cleanup`, 1st 03:00 | `<slug>-cleanup.timer`, 1st 03:00 |
+
+`<slug>` is `slug` in `channel.json`; the times are `"jobs"` in `pipeline-config.json`.
 
 ## Moving from the Mac
 
@@ -34,7 +36,7 @@ does on the Mac, and alerts go to your phone through [ntfy](https://ntfy.sh) ins
    `pipeline.py run`, `pipeline.py audit` and `cleanup.py` then do nothing on any other machine. Also
    remove the Mac's jobs:
    ```bash
-   for j in pipeline catchup audit cleanup; do launchctl bootout gui/$(id -u)/com.thedimestory.$j; done
+   python3 tools/schedule.py remove
    ```
 
 Do step 6 on the Mac before the last copy, after the Mac's last run, so the server starts from the Mac's
@@ -43,7 +45,7 @@ latest `pipeline.json` files and a run doesn't start in the middle of the move.
 ## Day to day
 
 - Status: `python3 tools/pipeline.py status`
-- Logs: `logs/pipeline-YYYY-MM-DD.log` in the project folder, or `journalctl --user -u dime-pipeline`
-- Timers: `systemctl --user list-timers 'dime-*'`
-- Run now: `systemctl --user start dime-pipeline` (it runs in the background; follow with `journalctl --user -fu dime-pipeline`)
+- Logs: `logs/pipeline-YYYY-MM-DD.log` in the project folder, or `journalctl --user -u <slug>-pipeline`
+- Timers: `python3 tools/schedule.py status`
+- Run now: `systemctl --user start <slug>-pipeline` (it runs in the background; follow with `journalctl --user -fu <slug>-pipeline`)
 - Pause everything: `touch PIPELINE_PAUSED` in the project folder

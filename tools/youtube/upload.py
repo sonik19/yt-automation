@@ -42,6 +42,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from channel import NAME as CHANNEL_NAME  # noqa: E402
 from check_setup import ENV_FILE, ROOT, load_env  # noqa: E402
 
 TOKEN_FILE = ROOT / ".youtube-token.json"
@@ -120,7 +121,7 @@ def cmd_auth(_args):
         "state": state, "code_challenge": challenge, "code_challenge_method": "S256",
     })
     print("Opening Google sign-in in your browser. Pick the channel's account "
-          "(The Dime Story) when asked.\nIf no browser opens, paste this address into one:\n")
+          f"({CHANNEL_NAME}) when asked.\nIf no browser opens, paste this address into one:\n")
     print(url + "\n")
     webbrowser.open(url)
     deadline = time.time() + 300
@@ -494,7 +495,7 @@ def set_thumbnail(yt, vid, path):
 
 
 def insert_captions(yt, vid, path, language, name):
-    boundary = "----dime" + secrets.token_hex(12)
+    boundary = "----ytpipeline" + secrets.token_hex(12)
     meta = json.dumps({"snippet": {"videoId": vid, "language": language, "name": name,
                                    "isDraft": False}}).encode()
     srt = (ROOT / path).read_bytes()
@@ -721,8 +722,8 @@ def cmd_init(args):
 
 
 def main():
-    if os.environ.get("DIME_WRITER"):
-        sys.exit("upload.py can't run inside the writer (DIME_WRITER is set).")
+    if os.environ.get("YT_PIPELINE_WRITER") or os.environ.get("DIME_WRITER"):
+        sys.exit("upload.py can't run inside the writer (YT_PIPELINE_WRITER is set).")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("auth")

@@ -19,19 +19,28 @@ from pathlib import Path
 from PIL import Image, ImageFilter, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from beats import ROOT, project  # noqa: E402
+from channel import CHANNEL, rgb  # noqa: E402
 
-PAPER, WALNUT, GREEN, AMBER, INK = "#F2E8D5", "#4A3426", "#1F3B2D", "#E0A243", "#15130F"
-FONTS = ('<link href="https://fonts.googleapis.com/css2?family=Archivo+Black'
-         '&family=Lora:ital,wght@0,400;0,600;1,400&display=block" rel="stylesheet">')
+# the channel's colors by role (channel.json); the old names stay because every card uses them:
+# PAPER = background, WALNUT = text, GREEN = primary, AMBER = accent, INK = dark
+_c = CHANNEL["colors"]
+PAPER, WALNUT, GREEN, AMBER, INK = _c["background"], _c["text"], _c["primary"], _c["accent"], _c["dark"]
+BG_RGB, TEXT_RGB, PRIMARY_RGB, ACCENT_RGB, DARK_RGB = (rgb(x) for x in (PAPER, WALNUT, GREEN, AMBER, INK))
+_f = CHANNEL["fonts"]
+FONTS = f'<link href="{_f["css"]}" rel="stylesheet">' if _f.get("css") else ""
+HEAD_CSS = f"'{_f['headline']['family']}',{_f['headline']['fallback']}"
+BODY_CSS = f"'{_f['body']['family']}',{_f['body']['fallback']}"
+BODY_FAMILY = _f["body"]["family"]
 SCREENSHOT = ROOT / "tools" / "screenshot.sh"
-MARK = ROOT / "brandkit" / "youtube" / "the-dime-story-mark.png"
+MARK = ROOT / CHANNEL["logo"]
 
 
 def page(body, background="transparent"):
     return f"""<!doctype html><html><head><meta charset="utf-8">{FONTS}<style>
 html,body{{margin:0;width:1920px;height:1080px;overflow:hidden;background:{background}}}
-.ab{{font-family:'Archivo Black',sans-serif}} .lo{{font-family:'Lora',serif}}
+.ab{{font-family:{HEAD_CSS}}} .lo{{font-family:{BODY_CSS}}}
 </style></head><body>{body}</body></html>"""
 
 
@@ -57,8 +66,8 @@ def badge(chapter, tag, total=10):
     if tag:
         rows += f'<div class="lo" style="font-size:36px;color:{PAPER}">{tag}</div>'
     shade = ("position:absolute;left:0;top:0;width:1100px;height:420px;"
-             "background:radial-gradient(ellipse at 0 0,rgba(21,19,15,.72) 0%,rgba(21,19,15,.35) 45%,"
-             "rgba(21,19,15,0) 72%)")
+             f"background:radial-gradient(ellipse at 0 0,rgba({DARK_RGB},.72) 0%,rgba({DARK_RGB},.35) 45%,"
+             f"rgba({DARK_RGB},0) 72%)")
     return page(f'<div style="{shade}"></div><div style="position:absolute;left:76px;top:64px;'
                 f'text-shadow:0 2px 12px rgba(0,0,0,.55)">{rows}</div>')
 
@@ -66,15 +75,18 @@ def badge(chapter, tag, total=10):
 def number(big, small):
     return page(f"""
 <div style="position:absolute;left:50%;bottom:104px;transform:translateX(-50%);text-align:center;
-     background:rgba(21,19,15,.88);border-top:7px solid {AMBER};padding:26px 64px 30px;white-space:nowrap">
+     background:rgba({DARK_RGB},.88);border-top:7px solid {AMBER};padding:26px 64px 30px;white-space:nowrap">
   <div class="ab" style="font-size:108px;line-height:1;color:{AMBER}">{big}</div>
   <div class="lo" style="font-size:38px;margin-top:14px;color:{PAPER}">{small}</div>
 </div>""")
 
 
 def ledger_background():
+    """The full-screen cards' background: plain, or ruled like ledger paper with "paper_lines": true."""
+    if not CHANNEL.get("paper_lines"):
+        return f"background:{PAPER}"
     return (f"background:{PAPER} repeating-linear-gradient(to bottom,transparent 0 58px,"
-            f"rgba(74,52,38,.12) 58px 60px)")
+            f"rgba({TEXT_RGB},.12) 58px 60px)")
 
 
 def card_turn():
@@ -137,6 +149,14 @@ def card_resistors():
 </div>""", PAPER)
 
 
+def logo_img(height):
+    """The channel's logo as an <img>, or nothing when channel.json's logo file isn't there."""
+    if not MARK.is_file():
+        return ""
+    url = "file://" + str(MARK).replace(" ", "%20")
+    return f'<img src="{url}" style="height:{height}px">'
+
+
 def card_close():
     # logo and name sit in the top third: YouTube's end-screen tiles (minimum about a third of the
     # frame wide) go in the empty lower half
@@ -144,10 +164,10 @@ def card_close():
 <div style="position:absolute;inset:0;{ledger_background()}"></div>
 <div style="position:absolute;left:0;right:0;top:110px;display:flex;flex-direction:column;align-items:center">
   <div style="display:flex;align-items:center;gap:36px">
-    <img src="file://{str(MARK).replace(' ', '%20')}" style="height:150px">
-    <div class="ab" style="font-size:104px;color:{GREEN};white-space:nowrap">The Dime Story</div>
+    {logo_img(150)}
+    <div class="ab" style="font-size:104px;color:{GREEN};white-space:nowrap">{CHANNEL['name']}</div>
   </div>
-  <div class="lo" style="font-size:44px;color:{WALNUT};margin-top:28px">Subscribe for the next story.</div>
+  <div class="lo" style="font-size:44px;color:{WALNUT};margin-top:28px">{CHANNEL['end_card_line']}</div>
 </div>""", PAPER)
 
 
@@ -226,7 +246,7 @@ def spec_ledger(s):
         hi = i == s.get("highlight")
         rows += f"""
 <div style="display:flex;justify-content:space-between;align-items:baseline;padding:22px 30px;
-     border-bottom:3px solid rgba(74,52,38,.35);{f'background:{GREEN};' if hi else ''}">
+     border-bottom:3px solid rgba({TEXT_RGB},.35);{f'background:{GREEN};' if hi else ''}">
   <div class="ab" style="font-size:54px;color:{PAPER if hi else GREEN}">{label.upper()}</div>
   <div class="lo" style="font-size:52px;font-style:italic;color:{AMBER if hi else WALNUT}">{value}</div>
 </div>"""
@@ -285,10 +305,10 @@ def spec_curve(s):
   <polyline points="{cost}" fill="none" stroke="{GREEN}" stroke-width="12" stroke-linecap="round"/>
   <line x1="{x0}" y1="{price_y:.0f}" x2="{w - 40}" y2="{price_y:.0f}" stroke="{AMBER}" stroke-width="12"
         stroke-dasharray="40 18"/>
-  <text x="{x0 + 30}" y="{y0 + 30}" font-family="Lora" font-size="40" fill="{GREEN}">cost per chip</text>
-  <text x="{w - 520}" y="{price_y - 26:.0f}" font-family="Lora" font-size="40" fill="{AMBER}"
+  <text x="{x0 + 30}" y="{y0 + 30}" font-family="{BODY_FAMILY}" font-size="40" fill="{GREEN}">cost per chip</text>
+  <text x="{w - 520}" y="{price_y - 26:.0f}" font-family="{BODY_FAMILY}" font-size="40" fill="{AMBER}"
         font-style="italic">price, set low from day one</text>
-  <text x="{w - 360}" y="{h - 14}" font-family="Lora" font-size="36" fill="{WALNUT}">volume &rarr;</text>
+  <text x="{w - 360}" y="{h - 14}" font-family="{BODY_FAMILY}" font-size="36" fill="{WALNUT}">volume &rarr;</text>
 </svg>
 <div class="lo" style="font-size:44px;font-style:italic;color:{WALNUT};margin-top:16px">{s['small']}</div>""")
 
@@ -318,7 +338,7 @@ def spec_designers(s):
     startups = "".join(f"""
 <div style="display:flex;align-items:center;gap:26px">
   <div style="width:250px;height:118px;border:5px solid {GREEN};display:flex;align-items:center;justify-content:center;
-       gap:20px;background:rgba(31,59,45,.06)">{person(GREEN)}<div class="ab" style="font-size:28px;color:{GREEN}">STARTUP</div></div>
+       gap:20px;background:rgba({PRIMARY_RGB},.06)">{person(GREEN)}<div class="ab" style="font-size:28px;color:{GREEN}">STARTUP</div></div>
   <div style="width:180px;height:8px;background:{AMBER}"></div>
   <div class="ab" style="font-size:44px;color:{AMBER};margin-left:-24px">&#9654;</div>
 </div>""" for _ in range(4))
@@ -376,20 +396,20 @@ def spec_frame(s):
     # plate; "stamp" lands across the empty mat, "small" is an italic line under the plate
     stamp = (f'<div class="ab" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-8deg);'
              f'font-size:52px;color:{WALNUT};border:7px solid {WALNUT};padding:4px 28px;border-radius:10px;'
-             f'white-space:nowrap;background:rgba(242,232,213,.6)">{s["stamp"]}</div>') if s.get("stamp") else ""
+             f'white-space:nowrap;background:rgba({BG_RGB},.6)">{s["stamp"]}</div>') if s.get("stamp") else ""
     small = (f'<div class="lo" style="font-size:44px;font-style:italic;color:{WALNUT};margin-top:34px">'
              f'{s["small"]}</div>') if s.get("small") else ""
     sub = (f'<div class="lo" style="font-size:34px;color:{WALNUT};margin-top:6px">{s["sub"]}</div>'
            if s.get("sub") else "")
     return on_paper(f"""
-<div style="padding:30px;background:{WALNUT};box-shadow:0 18px 40px rgba(21,19,15,.35),inset 0 0 0 6px rgba(224,162,67,.55)">
-  <div style="padding:40px;background:#E6D8BD;box-shadow:inset 0 6px 18px rgba(21,19,15,.35)">
+<div style="padding:30px;background:{WALNUT};box-shadow:0 18px 40px rgba({DARK_RGB},.35),inset 0 0 0 6px rgba({ACCENT_RGB},.55)">
+  <div style="padding:40px;background:#E6D8BD;box-shadow:inset 0 6px 18px rgba({DARK_RGB},.35)">
     <div style="position:relative;width:400px;height:500px;background:{PAPER};
-         box-shadow:inset 0 0 0 3px rgba(74,52,38,.18)">{stamp}</div>
+         box-shadow:inset 0 0 0 3px rgba({TEXT_RGB},.18)">{stamp}</div>
   </div>
 </div>
 <div style="margin-top:38px;padding:16px 50px 18px;background:linear-gradient(#EBC27A,{AMBER} 55%,#B9802C);
-     border-radius:6px;box-shadow:0 6px 14px rgba(21,19,15,.3);text-align:center">
+     border-radius:6px;box-shadow:0 6px 14px rgba({DARK_RGB},.3);text-align:center">
   <div class="ab" style="font-size:44px;letter-spacing:.04em;color:{INK}">{s['name'].upper()}</div>{sub}
 </div>{small}""")
 
@@ -400,7 +420,7 @@ def spec_shelftag(s):
     def tag(t):
         return f"""
 <div style="width:680px;box-sizing:border-box;background:#FFFDF7;border:6px solid {WALNUT};padding:30px 40px 34px;
-     box-shadow:0 14px 30px rgba(21,19,15,.25)">
+     box-shadow:0 14px 30px rgba({DARK_RGB},.25)">
   <div class="ab" style="font-size:38px;color:{WALNUT};white-space:nowrap">{t['name'].upper()}</div>
   <div class="ab" style="font-size:176px;line-height:1.12;color:{GREEN}">{t['price']}</div>
   <div class="ab" style="display:inline-block;font-size:50px;color:{INK};background:{AMBER};padding:8px 22px">{t['unit']}</div>

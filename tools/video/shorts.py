@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import channel  # noqa: E402
 import graphics  # noqa: E402
 from beats import ROOT, project, spoken  # noqa: E402
 from check_setup import ENV_FILE, load_env  # noqa: E402
@@ -30,7 +31,7 @@ from voiceover import synthesize  # noqa: E402
 
 W, H = 1080, 1920
 PAPER, AMBER, INK = graphics.PAPER, graphics.AMBER, graphics.INK
-FONT = ROOT / "brandkit" / "fonts" / "ArchivoBlack-Regular.ttf"
+FONT = channel.headline_ttf() or Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
 CAPTION_Y = 1150        # caption centre line: below number cards, above YouTube's title area
 MUSIC_GAIN_DB = -20
 TAIL = 0.35             # a breath after the last word, short so the loop feels tight
@@ -99,7 +100,7 @@ def vertical_fill(src, out, x=0.5, crop=None):
 def vpage(body, background="transparent"):
     return f"""<!doctype html><html><head><meta charset="utf-8">{graphics.FONTS}<style>
 html,body{{margin:0;width:{W}px;height:{H}px;overflow:hidden;background:{background}}}
-.ab{{font-family:'Archivo Black',sans-serif}} .lo{{font-family:'Lora',serif}}
+.ab{{font-family:{graphics.HEAD_CSS}}} .lo{{font-family:{graphics.BODY_CSS}}}
 </style></head><body>{body}</body></html>"""
 
 
@@ -122,20 +123,20 @@ def hook_overlay(lines, top=300):
     rows = "".join(f'<div class="ab" style="font-size:100px;line-height:1.04;white-space:nowrap;color:{c}">{t}</div>'
                    for t, c in zip(lines, [PAPER, AMBER]))
     return vpage(f'<div style="position:absolute;left:0;right:0;top:{top}px;text-align:center">'
-                 f'<div style="display:inline-block;background:rgba(21,19,15,.86);padding:34px 54px 40px;'
+                 f'<div style="display:inline-block;background:rgba({graphics.DARK_RGB},.86);padding:34px 54px 40px;'
                  f'border-top:8px solid {AMBER}">{rows}</div></div>')
 
 
 def tag_overlay(text):
     return vpage(f'<div style="position:absolute;left:0;right:0;top:250px;text-align:center">'
-                 f'<span class="lo" style="font-size:54px;color:{PAPER};background:rgba(21,19,15,.72);'
+                 f'<span class="lo" style="font-size:54px;color:{PAPER};background:rgba({graphics.DARK_RGB},.72);'
                  f'padding:12px 30px;border-left:6px solid {AMBER}">{text}</span></div>')
 
 
 def number_overlay(big, small):
     return vpage(f"""
 <div style="position:absolute;left:50%;top:640px;transform:translateX(-50%);text-align:center;white-space:nowrap;
-     background:rgba(21,19,15,.88);border-top:8px solid {AMBER};padding:28px 50px 32px">
+     background:rgba({graphics.DARK_RGB},.88);border-top:8px solid {AMBER};padding:28px 50px 32px">
   <div class="ab" style="font-size:104px;line-height:1;color:{AMBER}">{big}</div>
   <div class="lo" style="font-size:40px;margin-top:14px;color:{PAPER}">{small}</div>
 </div>""")
@@ -187,7 +188,7 @@ def vspec_quote(s):
 def vspec_names(s):
     def row(name, stamp, color):
         return (f'<div style="display:flex;justify-content:space-between;align-items:center;padding:16px 0;'
-                f'border-bottom:3px solid rgba(74,52,38,.3)">'
+                f'border-bottom:3px solid rgba({graphics.TEXT_RGB},.3)">'
                 f'<div class="ab" style="font-size:{64 if len(name) < 12 else 52}px;color:{graphics.GREEN}">{name.upper()}</div>'
                 f'<div class="ab" style="transform:rotate(-6deg);font-size:48px;color:{color};border:6px solid {color};'
                 f'padding:0 20px;border-radius:8px">{stamp}</div></div>')
@@ -220,19 +221,19 @@ def vspec_frame(s):
     # ends above the captions
     stamp = (f'<div class="ab" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-8deg);'
              f'font-size:60px;color:{graphics.WALNUT};border:7px solid {graphics.WALNUT};padding:4px 30px;'
-             f'border-radius:10px;white-space:nowrap;background:rgba(242,232,213,.6)">{s["stamp"]}</div>') if s.get("stamp") else ""
+             f'border-radius:10px;white-space:nowrap;background:rgba({graphics.BG_RGB},.6)">{s["stamp"]}</div>') if s.get("stamp") else ""
     sub = (f'<div class="lo" style="font-size:36px;color:{graphics.WALNUT};margin-top:6px">{s["sub"]}</div>'
            if s.get("sub") else "")
     return vpage(f"""
 <div style="position:absolute;inset:0;{graphics.ledger_background()}"></div>
 <div style="position:absolute;left:0;right:0;top:330px;display:flex;flex-direction:column;align-items:center">
-  <div style="padding:30px;background:{graphics.WALNUT};box-shadow:0 18px 40px rgba(21,19,15,.35),inset 0 0 0 6px rgba(224,162,67,.55)">
-    <div style="padding:40px;background:#E6D8BD;box-shadow:inset 0 6px 18px rgba(21,19,15,.35)">
-      <div style="position:relative;width:380px;height:420px;background:{PAPER};box-shadow:inset 0 0 0 3px rgba(74,52,38,.18)">{stamp}</div>
+  <div style="padding:30px;background:{graphics.WALNUT};box-shadow:0 18px 40px rgba({graphics.DARK_RGB},.35),inset 0 0 0 6px rgba({graphics.ACCENT_RGB},.55)">
+    <div style="padding:40px;background:#E6D8BD;box-shadow:inset 0 6px 18px rgba({graphics.DARK_RGB},.35)">
+      <div style="position:relative;width:380px;height:420px;background:{PAPER};box-shadow:inset 0 0 0 3px rgba({graphics.TEXT_RGB},.18)">{stamp}</div>
     </div>
   </div>
   <div style="margin-top:36px;padding:16px 50px 18px;background:linear-gradient(#EBC27A,{AMBER} 55%,#B9802C);
-       border-radius:6px;box-shadow:0 6px 14px rgba(21,19,15,.3);text-align:center">
+       border-radius:6px;box-shadow:0 6px 14px rgba({graphics.DARK_RGB},.3);text-align:center">
     <div class="ab" style="font-size:44px;letter-spacing:.04em;color:{INK}">{s['name'].upper()}</div>{sub}
   </div>
 </div>""", PAPER)

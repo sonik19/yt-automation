@@ -1,6 +1,6 @@
 # Audit brief: the monthly channel audit ({DATE})
 
-You are running headless, with no one to ask. Audit The Dime Story with the **`yt-audit` skill**
+You are running headless, with no one to ask. Audit {CHANNEL} with the **`yt-audit` skill**
 (`~/.claude/skills/yt-audit/SKILL.md`; read it first and follow its order and its output). The
 voice profile is `~/.claude/youtube/voice.md`; it exists, so don't ask for videos.
 
