@@ -23,6 +23,9 @@ Already running the pipeline on a Mac and moving it to a server? Use
 - Disk: each video takes about 2.5 GB while it's being made and 0.3–0.5 GB when finished. During setup
   you choose how much the channel may use; old published videos' files are cleaned up automatically.
 - No open ports are needed besides SSH: the server only makes outgoing connections.
+- Servers in data centres are sometimes shown a bot check by YouTube's public pages, which the topic
+  research reads. Setup offers an optional **YouTube API key** as a fallback (step 7); the uploads
+  themselves always go through the official API and aren't affected.
 
 **Accounts** (make these before you start; Claude never creates accounts or handles payment for you)
 
@@ -178,6 +181,11 @@ that **doesn't load** (an address starting with `http://127.0.0.1:8765/`). That'
 whole address from the address bar and paste it back into the server. (To run it yourself:
 `python3 tools/youtube/upload.py auth --no-browser` in the channel folder.)
 
+**Research key (recommended on a server).** In Google Cloud Console, make a **second project** (so
+research never uses the upload quota), enable **YouTube Data API v3** there, create an **API key**
+(Credentials -> Create credentials -> API key; restrict it to YouTube Data API v3) and put it in `.env`
+as `YOUTUBE_API_KEY`. It's only used when YouTube's public pages block the server.
+
 **Looking at files.** Claude can see the sample cards and test clips itself. To look at them or listen
 yourself, copy them to your computer, from a terminal **on your computer**:
 
@@ -269,6 +277,10 @@ folder (the nightly jobs run that copy, so they keep working while you update).
   (should say `yes`); `sudo loginctl enable-linger $USER` turns it on.
 - **YouTube uploads stop after a week**: the Google Cloud consent screen is still in "Testing". Set it to
   "In production" and sign in again (`python3 tools/youtube/upload.py auth --no-browser`).
+- **Headless runs say Claude isn't signed in** (the sign-in can lapse on a server): run `claude setup-token`
+  in the channel folder, and put the token it prints in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`; the nightly
+  runs then use it.
+- **"YouTube blocked the public page"** in a research log: add `YOUTUBE_API_KEY` (step 7, research key).
 - **"Claude usage limit"** in a status or alert: nothing is lost; the video continues the next night.
 - **"disk nearly full"**: free space on the server or lower the limit (setup step "Disk space";
   `cleanup.max_gb` in `pipeline-config.json`). The video waits until there's room.

@@ -59,6 +59,8 @@ python3 tools/pipeline.py audit [--force]            # monthly yt-audit -> audit
 python3 tools/schedule.py install|remove|status      # the four scheduled jobs (launchd or systemd)
 python3 tools/cleanup.py [--dry-run]                 # over the size limit: delete oldest published media
 python3 tools/youtube/channel_import.py              # existing channel: read it (read-only) -> channel/import/, channel/existing-videos.md
+python3 tools/research/youtube.py search OUT.json "q" ...   # YouTube search results (public page, API fallback)
+python3 tools/research/youtube.py channels IN.json OUT.json # channels' recent uploads, for yt-viral's swipe.py
 python3 tools/youtube/stats.py [--out DIR]           # channel numbers + thumbnail sheets -> analytics/DATE/
 ```
 

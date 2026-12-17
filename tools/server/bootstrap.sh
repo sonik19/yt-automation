@@ -15,7 +15,7 @@ arch="$(dpkg --print-architecture)"
 say "System packages (sudo)"
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-  python3 python3-pil ffmpeg fonts-dejavu-core rsync curl git tmux ca-certificates gnupg
+  python3 python3-pil ffmpeg fonts-dejavu-core fonts-noto-color-emoji tzdata rsync curl git tmux ca-certificates gnupg
 python3 - <<'PY'
 import sys
 v = sys.version_info

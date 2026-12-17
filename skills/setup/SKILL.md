@@ -194,6 +194,9 @@ Open `.env` for them and walk through each key; they paste, you never see it:
   is needed for their own account, and in "Testing" the sign-in expires after 7 days).
   4. Credentials -> Create credentials -> OAuth client ID -> **Desktop app**. Copy the client ID and
   secret into `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET`.
+- **Research key (optional; recommended on a server)**: `YOUTUBE_API_KEY`, an API key from a **second**
+  Google Cloud project with YouTube Data API v3 enabled (so research never spends the upload quota).
+  `tools/research/youtube.py` uses it only when YouTube's public pages block the machine.
 - **Phone alerts (optional)**: the free ntfy app (iOS/Android); subscribe to a long random topic name and
   put it in `NTFY_TOPIC`. Anyone who knows the name can read the alerts, so make it unguessable.
 

@@ -24,16 +24,20 @@ and `scripts/`).
 ## Steps
 
 1. **Find what's working** with the `yt-viral` skill: collect recent videos (public listings only)
-   from 6–10 channels in the channel's niche (`channel/style.md`) and rank them with `python3 ~/.claude/skills/yt-viral/swipe.py`. YouTube
-   pages need the cookie `SOCS=CAI` (see CLAUDE.md); fetch them with Python's `urllib`. Note the
+   from 6–10 channels in the channel's niche (`channel/style.md`) with
+   `python3 tools/research/youtube.py channels CHANNELS.json OUT.json` (CHANNELS.json:
+   `[{"channel": "Name", "url": "https://www.youtube.com/@handle"}]`), and rank them with
+   `python3 ~/.claude/skills/yt-viral/swipe.py OUT.json`. Don't write your own scraper. Note the
    formulas that beat their channel's median.
 2. **List 5–8 candidate topics** that fit the rules above, drawing on what's working, on the
    open ideas `channel/style.md` and `research/topic-backlog.md` list, and on your own knowledge of
    the niche.
 3. **Competition check each candidate** (like the newest `research/*-competition-*.md`, if any):
-   YouTube searches (`hl=en&gl=US`) for the person, the company and the obvious angle, a table of the
-   big and the recent videos (views, age, channel, title), and whether our angle and working title
-   are still free. Save the raw search results as `research/{SLUG}-youtube-search-{DATE}.json`.
+   YouTube searches for the person, the company and the obvious angle, with
+   `python3 tools/research/youtube.py search research/{SLUG}-youtube-search-{DATE}.json "query" ...`
+   (that file is the raw record), then a table of the big and the recent videos (views, age, channel,
+   title), and whether our angle and working title are still free. If the tool says YouTube blocked it
+   and there's no API key, do the competition check with web search instead and say so in the file.
 4. **Pick one.** Write `research/{SLUG}-competition-{DATE}.md`: the candidates, why each was passed
    over, and the pick with its angle and why it's free.
 5. **Write `scripts/{NAME}/outline.md`** (in the shape of `{MODEL_DIR}/outline.md` if it exists):

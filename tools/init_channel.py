@@ -99,7 +99,7 @@ def check(dest):
                 k, v = raw.split("=", 1)
                 env[k.strip()] = v.strip().strip('"').strip("'")
     for key, need in [("ELEVENLABS_API_KEY", True), ("ELEVENLABS_VOICE_ID", True), ("PIXABAY_API_KEY", True),
-                      ("YOUTUBE_CLIENT_ID", True), ("YOUTUBE_CLIENT_SECRET", True), ("NTFY_TOPIC", False)]:
+                      ("YOUTUBE_CLIENT_ID", True), ("YOUTUBE_CLIENT_SECRET", True), ("YOUTUBE_API_KEY", False), ("NTFY_TOPIC", False), ("CLAUDE_CODE_OAUTH_TOKEN", False)]:
         filled = bool(env.get(key))
         if need:
             ok &= line(filled, f"{key} {'filled' if filled else 'empty'}")
