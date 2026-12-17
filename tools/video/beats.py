@@ -50,6 +50,13 @@ PRONUNCIATION = {
     "He told TIME": "He told Time",
     "and TIME ran": "and Time ran",
     "TIME wrote": "Time wrote",
+    # video 16: unusual proper nouns and an acronym read as a word
+    "Haloid": "Hal-oyd",
+    "Battelle": "Buh-tell",
+    "xerography": "zuh-rog-ruh-fee",
+    "Xerography": "Zuh-rog-ruh-fee",
+    "electrophotography": "electro-photography",
+    "the NAACP": "the N-double-A-C-P",
     "Bremen": "Bray-men",
     "Mondelez": "Mon-deh-leez",
     # video 11: a digit inside a quote, and two names TTS tends to anglicize
@@ -63,6 +70,9 @@ PRONUNCIATION = {
     "Zyn": "Zin",
     # video 13: the container pioneer's surname is muh-KLAYN (rhymes with "lane"), not "muh-kleen"
     "McLean": "McLane",
+    # video 15: the Swiss Goldfish baker's name, and the place-named cookie
+    "Kambly": "Kam-blee",
+    "Sausalito": "Saw-sah-lee-toh",
     # pacing: video 6's last quote came out rushed (203 wpm); keys are matched within one beat
     "In his words: \"It's a lot more fun to give while you live than give while you're dead.\"":
         "... In his words... \"It's a lot more fun to give while you live... than give while you're dead.\"",
