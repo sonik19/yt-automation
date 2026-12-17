@@ -44,6 +44,7 @@ sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS / "video"))
 sys.path.insert(0, str(TOOLS / "youtube"))
 from check_setup import ENV_FILE, ROOT, explain, load_env, request  # noqa: E402
+from check_setup import notify as send_notification  # noqa: E402
 
 CONFIG = ROOT / "pipeline-config.json"
 LOCK = ROOT / ".pipeline.lock"
@@ -64,6 +65,7 @@ DEFAULT_CONFIG = {
         "require_script_approval": False,   # True: stop after writing until `pipeline.py queue NAME --approved`
         "timeout_minutes": 240,
     },
+    "run_on": None,             # hostname allowed to run/audit/clean up; None = any machine
     "auto_topics": True,        # queue empty: a headless scout picks the next topic and writes its outline
     "auto_approve": True,       # schedule into the next slot without asking, after the independent fact-check passes
     "verify": {"max_budget_usd": 15, "max_revisions": 2},
@@ -146,9 +148,7 @@ class Log:
 def notify(title, message):
     if not config().get("notify"):
         return
-    esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')  # noqa: E731
-    subprocess.run(["osascript", "-e", f'display notification "{esc(message)}" with title "{esc(title)}"'],
-                   capture_output=True)
+    send_notification(title, message)
 
 
 # ---------------------------------------------------------------- stages
@@ -227,7 +227,7 @@ WRITER_ALLOWED = [
     "Bash(ffmpeg:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(wc:*)", "Bash(mkdir:*)",
 ]
 WRITER_DENIED = ["Bash(python3 tools/youtube:*)", "Bash(python3 tools/pipeline.py:*)", "Bash(rm:*)",
-                 "Bash(curl:*)", "Bash(launchctl:*)"]
+                 "Bash(curl:*)", "Bash(launchctl:*)", "Bash(systemctl:*)"]
 
 
 class Pause(Exception):
@@ -582,7 +582,7 @@ def stage_thumbnail(name, log):
     png = ROOT / "build" / name / "thumbnail.png"
     png.parent.mkdir(parents=True, exist_ok=True)
     for attempt in range(3):
-        r = subprocess.run(["/bin/zsh", str(TOOLS / "screenshot.sh"), str(html), str(png), "1280", "720"],
+        r = subprocess.run(["bash", str(TOOLS / "screenshot.sh"), str(html), str(png), "1280", "720"],
                            cwd=ROOT, capture_output=True, text=True)
         if r.returncode == 0 and png.exists():
             break
@@ -906,8 +906,21 @@ def warn_empty_slot(log):
             return
 
 
+def wrong_host(log):
+    """pipeline-config.json "run_on": the hostname that runs the pipeline. Any other machine with a copy of the
+    folder (the Mac after the move to the server) refuses to run or audit, so nothing is made or uploaded twice."""
+    import socket
+    want, here = config().get("run_on"), socket.gethostname()
+    if want and want != here:
+        log(f"run_on is {want!r} in pipeline-config.json and this machine is {here!r}: nothing run.")
+        return True
+    return False
+
+
 def cmd_run(args):
     log = Log()
+    if wrong_host(log):
+        return 0
     resume_only = getattr(args, "resume_only", False)
     if PAUSE.exists():
         log("PIPELINE_PAUSED exists: nothing run.")
@@ -1044,6 +1057,8 @@ def cmd_audit(args):
     """Monthly channel audit: collect the numbers (stats.py, with the token), then a headless Claude runs the
     yt-audit skill on them and writes audits/YYYY-MM-audit.md and audits/guidance.md for the scout and writer."""
     log = Log()
+    if wrong_host(log):
+        return 0
     today = datetime.now(tz()).date()
     month = today.strftime("%Y-%m")
     out = ROOT / "audits" / f"{month}-audit.md"

@@ -54,6 +54,32 @@ def explain(err):
     return f"HTTP {err.code}" + (f": {detail}" if detail else "")
 
 
+def notify(title, message):
+    """Tell the creator something: a macOS banner on a Mac, and a push to the ntfy app when .env has
+    NTFY_TOPIC (optionally NTFY_SERVER, default https://ntfy.sh, and NTFY_TOKEN for a protected topic).
+    Never raises: a notification that can't be sent is not worth failing a run over."""
+    import subprocess
+    if sys.platform == "darwin":
+        esc = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')  # noqa: E731
+        subprocess.run(["osascript", "-e", f'display notification "{esc(message)}" with title "{esc(title)}"'],
+                       capture_output=True)
+    try:
+        env = load_env(ENV_FILE) if ENV_FILE.exists() else {}
+        topic = env.get("NTFY_TOPIC")
+        if not topic:
+            return
+        server = env.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+        # ntfy reads the title from a header, which must be latin-1; keep it ASCII
+        headers = {"Title": title.encode("ascii", "replace").decode(), "User-Agent": USER_AGENT}
+        if env.get("NTFY_TOKEN"):
+            headers["Authorization"] = f"Bearer {env['NTFY_TOKEN']}"
+        req = urllib.request.Request(f"{server}/{urllib.parse.quote(topic)}", data=message.encode(),
+                                     headers=headers)
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception as e:  # noqa: BLE001
+        print(f"  (notification not sent: {type(e).__name__})", file=sys.stderr)
+
+
 def report(ok, message):
     print(f"  {'ok  ' if ok else 'FAIL'} {message}")
     return ok

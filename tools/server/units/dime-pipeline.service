@@ -1,0 +1,14 @@
+[Unit]
+Description=The Dime Story: nightly run
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@ROOT@
+Environment=PATH=@HOME@/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 tools/pipeline.py run
+# a full video (writer + render + upload) can take hours
+TimeoutStartSec=12h
+Nice=5

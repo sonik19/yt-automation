@@ -89,10 +89,18 @@ def thumbnail(hit):
     return Image.new("RGB", (320, 180), "#333333")
 
 
+def sheet_font(size):
+    """Helvetica on a Mac, DejaVu on Ubuntu (fonts-dejavu-core), else the brand font, else Pillow's own."""
+    for f in ("/System/Library/Fonts/Helvetica.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              str(Path(__file__).resolve().parents[2] / "brandkit" / "fonts" / "ArchivoBlack-Regular.ttf")):
+        if Path(f).exists():
+            return ImageFont.truetype(f, size)
+    return ImageFont.load_default()
+
+
 def sheet(out, queries):
     tw, th, label = 300, 169, 30
-    font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 15)
-    big = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 20)
+    font, big = sheet_font(15), sheet_font(20)
     img = Image.new("RGB", (PER_QUERY * (tw + 8) + 8, len(queries) * (th + label + 34) + 8), "#ffffff")
     d = ImageDraw.Draw(img)
     y = 8

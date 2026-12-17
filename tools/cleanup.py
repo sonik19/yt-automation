@@ -22,6 +22,7 @@ import fcntl
 import json
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -109,14 +110,19 @@ class Log:
 
 
 def notify(msg):
-    subprocess.run(["osascript", "-e", f'display notification "{msg}" with title "The Dime Story: disk cleanup"'],
-                   capture_output=True)
+    sys.path.insert(0, str(ROOT / "tools"))
+    from check_setup import notify as send_notification
+    send_notification("The Dime Story: disk cleanup", msg)
 
 
 def main():
     dry = "--dry-run" in sys.argv
     cfg = config()
     log = Log()
+    run_on = (json.loads(CONFIG.read_text()) if CONFIG.exists() else {}).get("run_on")
+    if run_on and run_on != socket.gethostname():
+        log(f"run_on is {run_on!r} in pipeline-config.json and this machine is {socket.gethostname()!r}: nothing done.")
+        return 0
     limit = cfg["max_gb"] * GB
 
     total = size_of(ROOT)
