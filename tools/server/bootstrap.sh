@@ -41,9 +41,11 @@ else
 fi
 
 say "ffmpeg filters the pipeline uses"
-ffmpeg -hide_banner -version | head -1
+# read the whole output first: with pipefail, `ffmpeg ... | grep -q` fails when grep stops early (SIGPIPE)
+version="$(ffmpeg -hide_banner -version)"; echo "${version%%$'\n'*}"
+filters="$(ffmpeg -hide_banner -filters 2>/dev/null)"
 for f in loudnorm alimiter ebur128 atempo blackdetect silencedetect; do
-  ffmpeg -hide_banner -filters 2>/dev/null | grep -qw "$f" || { echo "ffmpeg lacks the $f filter" >&2; exit 1; }
+  grep -qw "$f" <<<"$filters" || { echo "ffmpeg lacks the $f filter" >&2; exit 1; }
 done
 echo "  ok"
 
