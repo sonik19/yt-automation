@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_BYTES = 1_000_000
+MAX_IMAGE_BYTES = 5_000_000  # pictures for the docs, in docs/images/
 THIRD_PARTY = {"PIL"}  # the engine uses the standard library and Pillow only
 MEDIA = {".mp3", ".mp4", ".wav", ".mov", ".m4a", ".webm", ".mkv"}
 FORBIDDEN = re.compile(r"(^|/)(\.env(\..*)?|\.youtube-token\.json|client_secret[^/]*\.json)$")
@@ -39,8 +40,9 @@ def check_file(rel, local_modules):
         fail(rel, "key or token files must not be committed")
     if path.suffix.lower() in MEDIA:
         fail(rel, "audio and video files don't belong in the repo")
-    if path.stat().st_size > MAX_BYTES:
-        fail(rel, f"larger than {MAX_BYTES:,} bytes")
+    limit = MAX_IMAGE_BYTES if rel.startswith("docs/images/") else MAX_BYTES
+    if path.stat().st_size > limit:
+        fail(rel, f"larger than {limit:,} bytes")
     try:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError:

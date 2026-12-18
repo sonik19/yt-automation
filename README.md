@@ -1,13 +1,45 @@
 # yt-automation
 
-A faceless YouTube channel that runs itself, as a Claude Code plugin. Every night it picks a topic,
-researches and writes the script with headless Claude Code, has an independent fact-check judge it,
-voices it with ElevenLabs, builds the visuals from stock footage, public-domain archival photos and
-branded cards, renders the video and its Shorts with ffmpeg, uploads them through the YouTube Data
-API and schedules them into your publish slots. Claude walks you through setting it up.
+**A YouTube channel that runs itself: researched, fact-checked, narrated, rendered and scheduled every
+night by Claude Code.**
 
-It was built for, and runs, a channel of narrated business stories; everything about that channel
-(name, brand, niche, voice) now lives in each channel's own folder, so it works for any narrated niche.
+![The pipeline making one video: scouting an angle, writing with sources, fact-checking, rendering and publishing](docs/images/demo.gif)
+
+*One real video, start to finish: the angle, a line of the script with its sources, a note from the
+fact-check, frames from the render, and the published result.*
+
+It's a Claude Code plugin. Every night it picks a topic, researches and writes the script with headless
+Claude Code, has an independent fact-check judge it, voices it with ElevenLabs, builds the visuals from
+stock footage, public-domain archival photos and branded cards, renders the video and its Shorts with
+ffmpeg, uploads them through the YouTube Data API and schedules them into your publish slots. Claude
+walks you through setting it up.
+
+## Videos it made
+
+| | | |
+|---|---|---|
+| [![Thumbnail: Years too early](docs/images/14-birdseye-frozen-food.jpg)](https://www.youtube.com/watch?v=-6m3IVq8myY) | [![Thumbnail: More than double, in a depression](docs/images/15-pepperidge-farm.jpg)](https://www.youtube.com/watch?v=Ia6RqsO1NVo) | [![Thumbnail: $1.3 billion, his company, 1986](docs/images/13-mclean-containers.jpg)](https://www.youtube.com/watch?v=Xyu6P7HaFqg) |
+| [He Sold Frozen Food for $22 Million in 1929](https://www.youtube.com/watch?v=-6m3IVq8myY) | [Pepperidge Farm Started as 25-Cent Bread in 1937](https://www.youtube.com/watch?v=Ia6RqsO1NVo) | [He Made Shipping 36x Cheaper. Then He Bet It All on Oil.](https://www.youtube.com/watch?v=Xyu6P7HaFqg) |
+
+They're from [The Dime Story](https://www.youtube.com/@TheDimeStory), the channel of narrated business
+stories it was built for and runs. Everything about a channel (name, brand, niche, voice) lives in that
+channel's own folder, so it works for any narrated niche.
+
+## What you need
+
+- **Claude Pro or Max**: the writer, fact-check, scout and monthly audit run as headless Claude Code on
+  your plan (roughly $20–45 of usage per video; a usage limit just pauses the video until the next night).
+- **ElevenLabs**: the narrator (your cloned voice or a library voice) and the music; about 15–20K
+  characters per 10-minute video.
+- **Pixabay** (free) for stock footage; **Wikimedia Commons** for archival photos (only public domain,
+  CC0 or CC BY, checked per photo).
+- **YouTube Data API v3**: a Google Cloud project with a Desktop-app OAuth client (free; setup explains it).
+- **[youtube-agent-skill](https://github.com/Jakeschincariol/youtube-agent-skill)** (MIT) in
+  `~/.claude/skills/`: the writer uses `yt-script`, `yt-shorts`, `yt-package`, `yt-seo` and
+  `yt-chapters` at their steps, the scout `yt-viral`, the audit `yt-audit`. Setup installs it.
+- A Mac or a Linux server that's on at night, with Python 3.9+, ffmpeg, Pillow and Google Chrome or
+  Chromium. On Ubuntu one script installs all of it ([docs/vps-setup.md](docs/vps-setup.md)).
+- Optional: the free [ntfy](https://ntfy.sh) app for failure and publish alerts on your phone.
 
 ## Install
 
@@ -57,26 +89,23 @@ then `claude` (sign in with your Pro or Max account), install the plugin as abov
 | `/yt-automation:doctor` | Why a run failed or nothing uploaded, and the fix |
 | `/yt-automation:update` | Copy a new engine version into a channel folder after a plugin update |
 
-## What you need
-
-- **Claude Pro or Max**: the writer, fact-check, scout and monthly audit run as headless Claude Code on
-  your plan (roughly $20–45 of usage per video; a usage limit just pauses the video until the next night).
-- **ElevenLabs**: the narrator (your cloned voice or a library voice) and the music; about 15–20K
-  characters per 10-minute video.
-- **Pixabay** (free) for stock footage; **Wikimedia Commons** for archival photos (only public domain,
-  CC0 or CC BY, checked per photo).
-- **YouTube Data API v3**: a Google Cloud project with a Desktop-app OAuth client (free; setup explains it).
-- **[youtube-agent-skill](https://github.com/Jakeschincariol/youtube-agent-skill)** (MIT) in
-  `~/.claude/skills/`: the writer uses `yt-script`, `yt-shorts`, `yt-package`, `yt-seo` and
-  `yt-chapters` at their steps, the scout `yt-viral`, the audit `yt-audit`. Setup installs it.
-- A Mac or a Linux server that's on at night, with Python 3.9+, ffmpeg, Pillow and Google Chrome or
-  Chromium. On Ubuntu one script installs all of it ([docs/vps-setup.md](docs/vps-setup.md)).
-- Optional: the free [ntfy](https://ntfy.sh) app for failure and publish alerts on your phone.
-
 ## How it works
 
-```
-scout -> write -> verify -> preflight -> voice -> visuals -> render -> shorts -> package -> thumbnail -> qc -> upload -> schedule
+```mermaid
+flowchart TD
+    queue["Your queued topic"] --> write
+    scout["Scout: finds a topic<br/>when the queue is empty"] --> write
+    write["Write: research, script,<br/>sources, Shorts, title"] --> verify{"Fact-check by a<br/>separate Claude"}
+    verify -- "fails: revise, up to 2 times" --> write
+    verify -- "still fails" --> held["Held, never published"]
+    verify -- passes --> voice["Voice: ElevenLabs"]
+    voice --> visuals["Visuals: Pixabay, Commons<br/>and your brand's cards"]
+    visuals --> render["Render: the video<br/>and its Shorts, with ffmpeg"]
+    render --> package["Package: description,<br/>chapters, thumbnail"]
+    package --> qc{"Quality checks"}
+    qc -- "problem: repair" --> render
+    qc -- passes --> upload["Upload as private"]
+    upload --> schedule["Schedule into your<br/>next free slot"]
 ```
 
 - **Scout** (when the queue is empty): finds what's working in your niche, checks the competition, and
