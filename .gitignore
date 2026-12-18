@@ -5,6 +5,8 @@
 !/.gitignore
 !/README.md
 !/LICENSE
+!/CONTRIBUTING.md
+!/.github/
 !/docs/
 !/.claude-plugin/
 !/skills/

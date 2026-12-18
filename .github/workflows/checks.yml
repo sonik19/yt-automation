@@ -1,0 +1,32 @@
+name: Checks
+
+# pull_request, never pull_request_target: code from a fork must not see secrets or a write token.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - name: Repository checks
+        run: python3 .github/scripts/check.py
+      - name: ShellCheck (errors only)
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=error

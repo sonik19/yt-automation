@@ -129,6 +129,10 @@ Every claim in the narration has a source. Real people appear only in archival p
 images. Uploads carry YouTube's altered-content disclosure when the narrator is a synthetic or cloned
 voice. Stock and archival media are credited in every description.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as described there.
+
 ## License
 
 Apache 2.0. youtube-agent-skill is MIT and is installed separately, not bundled.
