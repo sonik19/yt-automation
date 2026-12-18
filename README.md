@@ -18,12 +18,13 @@ walks you through setting it up.
 
 | | | |
 |---|---|---|
-| [![Thumbnail: Years too early](docs/images/14-birdseye-frozen-food.jpg)](https://www.youtube.com/watch?v=-6m3IVq8myY) | [![Thumbnail: More than double, in a depression](docs/images/15-pepperidge-farm.jpg)](https://www.youtube.com/watch?v=Ia6RqsO1NVo) | [![Thumbnail: $1.3 billion, his company, 1986](docs/images/13-mclean-containers.jpg)](https://www.youtube.com/watch?v=Xyu6P7HaFqg) |
-| [He Sold Frozen Food for $22 Million in 1929](https://www.youtube.com/watch?v=-6m3IVq8myY) | [Pepperidge Farm Started as 25-Cent Bread in 1937](https://www.youtube.com/watch?v=Ia6RqsO1NVo) | [He Made Shipping 36x Cheaper. Then He Bet It All on Oil.](https://www.youtube.com/watch?v=Xyu6P7HaFqg) |
+| [![Thumbnail: Years too early](docs/images/14-birdseye-frozen-food.jpg)](https://www.youtube.com/watch?v=-6m3IVq8myY) | [![Thumbnail: More than double, in a depression](docs/images/15-pepperidge-farm.jpg)](https://www.youtube.com/watch?v=Ia6RqsO1NVo) | [![Three frames of a Short: 30 days from the end](docs/images/05-nvidia-short.jpg)](https://www.youtube.com/shorts/ECNVK6dfEus) |
+| [He Sold Frozen Food for $22 Million in 1929](https://www.youtube.com/watch?v=-6m3IVq8myY) | [Pepperidge Farm Started as 25-Cent Bread in 1937](https://www.youtube.com/watch?v=Ia6RqsO1NVo) | [Short: Nvidia Was 30 Days From Going Out of Business](https://www.youtube.com/shorts/ECNVK6dfEus) |
 
 They're from [The Dime Story](https://www.youtube.com/@TheDimeStory), the channel of narrated business
 stories it was built for and runs. Everything about a channel (name, brand, niche, voice) lives in that
-channel's own folder, so it works for any narrated niche.
+channel's own folder, so it works for any narrated niche. The two long videos came out of the nightly
+pipeline; the Short is from before the runs were automatic, made with the same voice and render tools.
 
 ## What you need
 
