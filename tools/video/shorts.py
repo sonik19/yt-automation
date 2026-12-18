@@ -101,7 +101,7 @@ def vpage(body, background="transparent"):
     return f"""<!doctype html><html><head><meta charset="utf-8">{graphics.FONTS}<style>
 html,body{{margin:0;width:{W}px;height:{H}px;overflow:hidden;background:{background}}}
 .ab{{font-family:{graphics.HEAD_CSS}}} .lo{{font-family:{graphics.BODY_CSS}}}
-</style></head><body>{body}</body></html>"""
+</style></head><body>{body}{graphics.FIT_JS}</body></html>"""
 
 
 def png(html, out, transparent=True):
@@ -120,10 +120,11 @@ def png(html, out, transparent=True):
 
 def hook_overlay(lines, top=300):
     # "hook_top" in shorts.json moves the box down, e.g. below a store sign in the first frame
-    rows = "".join(f'<div class="ab" style="font-size:100px;line-height:1.04;white-space:nowrap;color:{c}">{t}</div>'
+    rows = "".join(f'<div class="ab fl" style="font-size:100px;line-height:1.04;white-space:nowrap;color:{c}">{t}</div>'
                    for t, c in zip(lines, [PAPER, AMBER]))
     return vpage(f'<div style="position:absolute;left:0;right:0;top:{top}px;text-align:center">'
-                 f'<div style="display:inline-block;background:rgba({graphics.DARK_RGB},.86);padding:34px 54px 40px;'
+                 f'<div data-fit="{graphics.SHORT_FIT}" data-min="0" style="display:inline-block;'
+                 f'background:rgba({graphics.DARK_RGB},.86);padding:34px 54px 40px;'
                  f'border-top:8px solid {AMBER}">{rows}</div></div>')
 
 
@@ -137,8 +138,8 @@ def number_overlay(big, small):
     return vpage(f"""
 <div style="position:absolute;left:50%;top:640px;transform:translateX(-50%);text-align:center;white-space:nowrap;
      background:rgba({graphics.DARK_RGB},.88);border-top:8px solid {AMBER};padding:28px 50px 32px">
-  <div class="ab" style="font-size:104px;line-height:1;color:{AMBER}">{big}</div>
-  <div class="lo" style="font-size:40px;margin-top:14px;color:{PAPER}">{small}</div>
+  <div class="ab" data-fit="{graphics.SHORT_FIT}" data-min="0" style="font-size:104px;line-height:1;color:{AMBER}">{big}</div>
+  <div class="lo" data-fit="{graphics.SHORT_FIT}" data-min="0" style="font-size:40px;margin-top:14px;color:{PAPER}">{small}</div>
 </div>""")
 
 
@@ -207,10 +208,10 @@ def vspec_statement(s):
     fg, sub = (PAPER, AMBER) if s.get("dark") else (graphics.GREEN, graphics.WALNUT)
     bg = INK if s.get("dark") else PAPER
     paper = "" if s.get("dark") else f'<div style="position:absolute;inset:0;{graphics.ledger_background()}"></div>'
-    lines = "".join(f'<div class="ab" style="font-size:{s.get("size", 120)}px;line-height:1.08;color:{fg}">{x}</div>'
+    lines = "".join(f'<div class="ab fl" style="font-size:{s.get("size", 120)}px;line-height:1.08;color:{fg}">{x}</div>'
                     for x in s["big"])
     return vpage(f"""{paper}
-<div style="position:absolute;left:80px;right:80px;top:380px;text-align:center">{lines}
+<div data-fit="{graphics.SHORT_FIT}" style="position:absolute;left:80px;right:80px;top:380px;text-align:center">{lines}
   <div style="width:100%;height:12px;background:{AMBER};margin:44px 0 34px"></div>
   <div class="lo" style="font-size:52px;line-height:1.3;font-style:italic;color:{sub}">{s.get('small', '')}</div>
 </div>""", bg)

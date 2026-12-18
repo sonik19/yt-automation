@@ -91,6 +91,8 @@ The project may live on a path with spaces: always quote paths, and use `%20` in
   statement, dates, route, ledger, bars, names, curve, designers, models, list, shelftag, and frame
   (an empty picture frame with a name plate, for a person with no usable photo). `badge_sec` keeps
   the dark badge off a light card; a number card's `"to"` ends it early; `"crops"` crops a photo.
+  Headlines, number cards and Shorts hooks that are too wide shrink to fit (`FIT_JS`), so a card's
+  `"size"` is the largest it may be.
   `graphics.py` never deletes overlays: after removing a `"tag"`, delete its `badge_<beat>.png`.
 - **Render**: shots, beats, music mix. Each music track is 2:00, so no segment should run past about
   1:55 under one track. The mix targets -14 LUFS with the true peak under -1.2 dBTP (it measures the

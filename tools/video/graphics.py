@@ -37,11 +37,44 @@ SCREENSHOT = ROOT / "tools" / "screenshot.sh"
 MARK = ROOT / CHANNEL["logo"]
 
 
+# Text that has to fit: an element with data-fit="PX" is measured in the real font and shrunk until its
+# lines (the .fl elements inside it, or itself) are at most PX wide. All lines shrink together. A line that
+# would need less than data-min (default .75) of its size wraps instead, and then only its longest word
+# has to fit; data-min="0" never wraps. Text that already fits isn't touched.
+FIT_JS = """<script>
+document.body.offsetWidth;  // start the font loads, so fonts.ready waits for them
+document.fonts.ready.then(() => document.querySelectorAll('[data-fit]').forEach(box => {
+  const max = +box.dataset.fit, min = +(box.dataset.min || .75);
+  const inner = box.querySelectorAll('.fl'), lines = inner.length ? [...inner] : [box];
+  const width = (el, css) => {
+    const old = el.style.cssText;
+    el.style.cssText += css;
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const w = r.getBoundingClientRect().width;
+    el.style.cssText = old;
+    return w;
+  };
+  const need = lines.map(el => {
+    const whole = max / width(el, ';white-space:nowrap');
+    if (whole >= min) return {ratio: whole, wrap: false};
+    return {ratio: max / width(el, ';white-space:normal;width:min-content'), wrap: true};
+  });
+  const ratio = Math.min(1, ...need.map(n => n.ratio));
+  lines.forEach((el, i) => {
+    if (ratio < 1) el.style.fontSize = Math.floor(parseFloat(getComputedStyle(el).fontSize) * ratio) + 'px';
+    if (!need[i].wrap) el.style.whiteSpace = 'nowrap';
+  });
+}));
+</script>"""
+CARD_FIT, SHORT_FIT = 1640, 920  # widest text on a 1920 px card and a 1080 px Short: room for the slow zoom
+
+
 def page(body, background="transparent"):
     return f"""<!doctype html><html><head><meta charset="utf-8">{FONTS}<style>
 html,body{{margin:0;width:1920px;height:1080px;overflow:hidden;background:{background}}}
 .ab{{font-family:{HEAD_CSS}}} .lo{{font-family:{BODY_CSS}}}
-</style></head><body>{body}</body></html>"""
+</style></head><body>{body}{FIT_JS}</body></html>"""
 
 
 def render(html, out, transparent=True):
@@ -76,8 +109,8 @@ def number(big, small):
     return page(f"""
 <div style="position:absolute;left:50%;bottom:104px;transform:translateX(-50%);text-align:center;
      background:rgba({DARK_RGB},.88);border-top:7px solid {AMBER};padding:26px 64px 30px;white-space:nowrap">
-  <div class="ab" style="font-size:108px;line-height:1;color:{AMBER}">{big}</div>
-  <div class="lo" style="font-size:38px;margin-top:14px;color:{PAPER}">{small}</div>
+  <div class="ab" data-fit="{CARD_FIT}" data-min="0" style="font-size:108px;line-height:1;color:{AMBER}">{big}</div>
+  <div class="lo" data-fit="{CARD_FIT}" data-min="0" style="font-size:38px;margin-top:14px;color:{PAPER}">{small}</div>
 </div>""")
 
 
@@ -196,10 +229,10 @@ def spec_quote(s):
 def spec_statement(s):
     dark = s.get("dark")
     fg, sub = (PAPER, AMBER) if dark else (GREEN, WALNUT)
-    lines = "".join(f'<div class="ab" style="font-size:{s.get("size", 150)}px;line-height:1.08;color:{fg}">{x}</div>'
+    lines = "".join(f'<div class="ab fl" style="font-size:{s.get("size", 150)}px;line-height:1.08;color:{fg}">{x}</div>'
                     for x in s["big"])
     body = f"""
-<div style="text-align:center">{lines}
+<div data-fit="{CARD_FIT}" style="text-align:center;max-width:{CARD_FIT}px">{lines}
   <div style="width:100%;height:14px;background:{AMBER};margin:44px 0 34px"></div>
   <div class="lo" style="font-size:52px;font-style:italic;color:{sub}">{s.get('small', '')}</div>
 </div>"""
@@ -279,7 +312,7 @@ def spec_names(s):
     def cell(name, stamp, color):
         return f"""
 <div style="width:560px;height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px">
-  <div class="ab" style="font-size:{64 if len(name) < 12 else 50}px;color:{GREEN};white-space:nowrap">{name.upper()}</div>
+  <div class="ab" data-fit="540" data-min="0" style="font-size:{64 if len(name) < 12 else 50}px;color:{GREEN};white-space:nowrap">{name.upper()}</div>
   <div class="ab" style="transform:rotate(-6deg);font-size:46px;color:{color};border:6px solid {color};
        padding:0 22px;border-radius:8px">{stamp}</div>
 </div>"""
@@ -385,7 +418,7 @@ def spec_list(s):
                    f'style="color:{AMBER};font-size:28px">{i + 1}</span>&nbsp; {x}</div>'
                    for i, x in enumerate(s["items"]))
     return on_paper(f"""
-<div class="ab" style="font-size:190px;line-height:1;color:{GREEN}">{s['big']}</div>
+<div class="ab" data-fit="{CARD_FIT}" style="font-size:190px;line-height:1;color:{GREEN}">{s['big']}</div>
 <div style="width:100%;height:16px;background:{AMBER};margin:34px 0 26px"></div>
 <div class="lo" style="font-size:52px;color:{WALNUT};font-style:italic">{s['small']}</div>
 <div style="display:grid;grid-template-columns:repeat({s.get('cols', 5)},auto);gap:22px 56px;margin-top:64px">{grid}</div>""")

@@ -1,7 +1,7 @@
 {
   "name": "yt-automation",
   "displayName": "YouTube Automation",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A faceless YouTube channel that runs itself: nightly topic scouting, researched and fact-checked scripts, ElevenLabs narration, stock and archival visuals, rendered videos and Shorts, uploads and scheduling. Claude walks you through setup.",
   "author": {"name": "sonik19", "url": "https://github.com/sonik19"},
   "homepage": "https://github.com/sonik19/yt-automation",
