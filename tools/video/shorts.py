@@ -8,6 +8,7 @@ music bed, mixed to -14 LUFS. Output: videos/shorts/NAME-<id>.mp4. Voice and sho
 ffmpeg here has no text filters, so captions are drawn with Pillow and laid over as one image stream.
 
 Usage: python3 tools/video/shorts.py 01-accidental-inventions [short-id ...]
+       python3 tools/video/shorts.py 01-accidental-inventions --check   # only check the cards in shorts.json
 """
 import base64
 import json
@@ -34,6 +35,7 @@ PAPER, AMBER, INK = graphics.PAPER, graphics.AMBER, graphics.INK
 FONT = channel.headline_ttf() or Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
 CAPTION_Y = 1150        # caption centre line: below number cards, above YouTube's title area
 MUSIC_GAIN_DB = -20
+BAD_PLAN = 3            # exit code: shorts.json needs an edit, a rerun won't help
 TAIL = 0.35             # a breath after the last word, short so the loop feels tight
 
 
@@ -240,8 +242,95 @@ def vspec_frame(s):
 </div>""", PAPER)
 
 
-VSPECS = {"quote": vspec_quote, "names": vspec_names, "statement": vspec_statement, "frame": vspec_frame}
+def stacked(body, size=48):
+    """A card of rows between the date tag and the captions. Sizes inside are in em: the whole block shrinks
+    until it is at most VROWS_H tall and no word sticks out of its width."""
+    return vpage(f"""
+<div style="position:absolute;inset:0;{graphics.ledger_background()}"></div>
+<div style="position:absolute;left:80px;right:80px;top:{VROWS_TOP}px;height:{VROWS_H}px;display:flex;
+     flex-direction:column;justify-content:center">
+  <div id="rows" style="font-size:{size}px">{body}</div>
+</div>
+<script>
+document.body.offsetWidth;
+document.fonts.ready.then(() => {{
+  const el = document.getElementById('rows');
+  let px = {size};
+  while (px > 20 && (el.offsetHeight > {VROWS_H} || el.scrollWidth > el.clientWidth)) el.style.fontSize = --px + 'px';
+}});
+</script>""", PAPER)
+
+
+def vspec_dates(s):
+    rows = "".join(f"""
+<div style="display:flex;align-items:baseline;gap:.7em;padding:.45em 0;border-bottom:4px solid {AMBER}">
+  <div class="ab" style="font-size:2em;line-height:1;color:{graphics.GREEN};min-width:2.6em;text-align:right;white-space:nowrap">{year}</div>
+  <div class="lo" style="font-size:1.1em;line-height:1.2;color:{graphics.WALNUT}">{label}</div>
+</div>""" for year, label in s["rows"])
+    return stacked(rows)
+
+
+def vspec_ledger(s):
+    # label and value share a line when both fit; otherwise the value goes under its label
+    rows = ""
+    for i, (label, value) in enumerate(s["rows"]):
+        hi = i == s.get("highlight")
+        rows += f"""
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;column-gap:.8em;
+     padding:.4em .5em;border-bottom:3px solid rgba({graphics.TEXT_RGB},.35);{f'background:{graphics.GREEN};' if hi else ''}">
+  <div class="ab" style="line-height:1.2;color:{PAPER if hi else graphics.GREEN}">{label.upper()}</div>
+  <div class="lo" style="line-height:1.25;font-style:italic;color:{AMBER if hi else graphics.WALNUT}">{value}</div>
+</div>"""
+    return stacked(f"""
+<div class="ab" style="font-size:.85em;line-height:1.2;letter-spacing:.05em;color:{graphics.WALNUT};margin-bottom:.6em">{s['title'].upper()}</div>
+<div style="border-top:8px solid {AMBER}">{rows}</div>""")
+
+
+def vspec_list(s):
+    # one column up to five items, then two; the long card's "cols" is for a wide screen, so it isn't used
+    cols = 1 if len(s["items"]) <= 5 else 2
+    grid = "".join(f'<div class="lo" style="display:flex;align-items:baseline;gap:.5em;line-height:1.2;color:{graphics.WALNUT}">'
+                   f'<span class="ab" style="color:{AMBER};font-size:.85em">{i + 1}</span><span>{x}</span></div>'
+                   for i, x in enumerate(s["items"]))
+    return stacked(f"""
+<div class="ab" data-fit="{graphics.SHORT_FIT}" style="font-size:2.9em;line-height:1;color:{graphics.GREEN}">{s['big']}</div>
+<div style="height:12px;background:{AMBER};margin:.5em 0 .4em"></div>
+<div class="lo" style="line-height:1.25;font-style:italic;color:{graphics.WALNUT}">{s.get('small', '')}</div>
+<div style="display:grid;grid-template-columns:repeat({cols},minmax(0,1fr));gap:.45em 1em;margin-top:.8em">{grid}</div>""")
+
+
+VROWS_TOP, VROWS_H = 345, 690  # below the date tag, above the captions
+VSPECS = {"quote": vspec_quote, "names": vspec_names, "statement": vspec_statement, "frame": vspec_frame,
+          "dates": vspec_dates, "ledger": vspec_ledger, "list": vspec_list}
+VMAX = {"dates": ("rows", 6), "ledger": ("rows", 6), "list": ("items", 10)}  # more than this is too small on a phone
 CARD_SPECS = {}  # filled from shorts.json in main()
+
+
+def card_problems(plan):
+    """What would stop this plan's cards from rendering, one line each; empty when they're fine."""
+    out, specs = [], plan.get("cards", {})
+    for name, spec in specs.items():
+        kind = spec.get("type")
+        if kind not in VSPECS:
+            out.append(f'card "{name}": type "{kind}" can\'t be drawn in a Short (only {", ".join(VSPECS)})')
+            continue
+        try:
+            VSPECS[kind](spec)
+        except KeyError as e:
+            out.append(f'card "{name}" ({kind}): field {e} is missing')
+            continue
+        except (TypeError, ValueError, AttributeError) as e:
+            out.append(f'card "{name}" ({kind}): a field has the wrong shape ({e})')
+            continue
+        field, most = VMAX.get(kind, (None, 0))
+        if field and len(spec[field]) > most:
+            out.append(f'card "{name}" ({kind}): {len(spec[field])} {field}, at most {most} fit in a Short')
+    for short in plan["shorts"]:
+        for beat in short["beats"]:
+            for s in beat["shots"]:
+                if "card" in s and s["card"] not in specs and s["card"] not in VCARDS:
+                    out.append(f'Short "{short["id"]}": card "{s["card"]}" isn\'t in shorts.json\'s "cards"')
+    return out
 
 
 def shot(lbuild, sbuild, s, frames, uses):
@@ -420,9 +509,17 @@ def make(name, short, env):
 
 
 def main():
-    name, only = sys.argv[1], set(sys.argv[2:])
-    env = load_env(ENV_FILE)
+    args = [a for a in sys.argv[1:] if a != "--check"]
+    name, only = args[0], set(args[1:])
     plan = json.loads((project(name) / "shorts.json").read_text())
+    problems = card_problems(plan)  # before any voice is paid for
+    if problems:
+        print("shorts.json: " + "; ".join(problems))
+        sys.exit(BAD_PLAN)
+    if "--check" in sys.argv:
+        print("shorts.json: cards OK")
+        return
+    env = load_env(ENV_FILE)
     CARD_SPECS.update(plan.get("cards", {}))
     for short in plan["shorts"]:
         if not only or short["id"] in only:

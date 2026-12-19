@@ -399,8 +399,27 @@ def content_hash(name):
     return h.hexdigest()
 
 
+def check_shorts(name, log):
+    """Cards a Short can't draw are fixed here, before the fact-check and the voice, not at the Shorts step."""
+    if not (ROOT / "scripts" / name / "shorts.json").exists():
+        return
+    for attempt in range(2):
+        r = subprocess.run([sys.executable, str(TOOLS / "video" / "shorts.py"), name, "--check"],
+                           cwd=ROOT, capture_output=True, text=True)
+        if r.returncode == 0:
+            return
+        said = (r.stdout if r.returncode == 3 else r.stderr or r.stdout).strip()[-800:]
+        if r.returncode != 3 or attempt:  # 3 = shorts.py's BAD_PLAN; anything else isn't a card problem
+            raise StageError(f"shorts.json check failed: {said[-300:]}")
+        repair(name, log, "shorts-cards",
+               f"scripts/{name}/shorts.json has cards that can't be rendered: {said}. Fix only those cards, with the "
+               f"card types and fields brief.md's shorts.json step lists, keeping the same facts and wording as far as "
+               f"they fit. Check with `python3 tools/video/shorts.py {name} --check`.")
+
+
 def stage_verify(name, log):
     d = ROOT / "scripts" / name
+    check_shorts(name, log)
     st = load_state(name)
     if st.get("verified_by_hand"):
         log(f"  fact-checked by hand ({st['verified_by_hand']}), skipped")
@@ -440,6 +459,7 @@ def stage_verify(name, log):
             break
         log(f"  revise round {round_ + 1}")
         run_agent(name, "revise.md", log, "revise", config()["writer"]["max_budget_usd"], "REVISE DONE")
+        check_shorts(name, log)
     raise Hold(f"fact-check still failing after {v['max_revisions']} revisions (see verify-report.md)")
 
 

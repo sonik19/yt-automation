@@ -96,7 +96,13 @@ scores and your choice in `writer-report.md`.
    to prove the plan works. Look at a few rendered cards. Don't run `render.py`; the pipeline does.
 6. **`shorts.json`** (with `yt-shorts`): 3–4 Shorts, each a self-contained moment with a new first
    line and a last line that loops back to it, the first frame a strong image (see the analytics
-   memory in CLAUDE.md). Append this video's section to `videos/shorts/upload.md` in the model's
+   memory in CLAUDE.md). A Short can't draw every card the long video can. Its `"cards"` take only:
+   `quote` (`text`, `who`), `statement` (`big`: a list of lines, `small`), `names` (`title`, `names`,
+   optional `stamp`, `yes`), `frame` (`name`, optional `sub`, `stamp`), `dates` (`rows` of
+   `[year, label]`, at most 6), `ledger` (`title`, `rows` of `[label, value]`, at most 6, optional
+   `highlight`: a row number from 0) and `list` (`big`, `small`, `items`, at most 10). Three or four
+   short rows read best on a phone. Run `python3 tools/video/shorts.py {NAME} --check` and fix what
+   it reports. Append this video's section to `videos/shorts/upload.md` in the model's
    format (Day 1..N, title, description, hashtags).
 7. **Packaging** (with `yt-package`, then `yt-seo`). The upload title: 40–60 characters, a number,
    name or date, nothing the video doesn't pay off. Write `scripts/{NAME}/description.txt`: the
@@ -121,6 +127,6 @@ scores and your choice in `writer-report.md`.
 
 `script.md`, `sources.md`, `build_visuals.py` (and the `visuals.json` it wrote), `shorts.json`,
 `description.txt`, `upload.json`, `writer-report.md`, the tags file and the thumbnail all exist,
-the skills above were used at their steps, and fetch_media and graphics ran without errors. End
+the skills above were used at their steps, and fetch_media, graphics and `shorts.py --check` ran without errors. End
 your final message with the single line `WRITER DONE` if all of that is true, or
 `WRITER BLOCKED: <reason>` if it isn't.

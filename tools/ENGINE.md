@@ -100,7 +100,9 @@ The project may live on a path with spaces: always quote paths, and use `%20` in
 - **Shorts** reuse the long video's media with their own voice lines, a new first line and a last
   line that loops back. Captions are Pillow images in the headline TTF (this ffmpeg needs no
   `drawtext`). Keep text between about 220 px and 1500 px from the top, clear of the right-hand buttons.
-  `"fill": true` crops a photo to the full frame; `"hook_top"` moves the hook text down.
+  `"fill": true` crops a photo to the full frame; `"hook_top"` moves the hook text down. Their cards
+  can be quote, statement, names, frame, dates, ledger or list, not the long video's other types;
+  `shorts.py NAME --check` says what can't be drawn, and the pipeline runs it before the fact-check.
 - **QC** fails on: loudness off -14 ±1 LUFS or peak over -1 dBTP, black over 3 s, silence over
   2.5 s, a non-PD/CC0/CC BY photo, missing files, bad chapters, a Short not 1080x1920 or over 3:00,
   an invalid `upload.json`. Failures are routed back to the step that can fix them. QC failing for
